@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+    <title>Oracle of Omaha</title>
+    <meta name="theme-color" content="#f6f7f9">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Oracle of Omaha">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" href="icons/icon-192.png">
+    <link rel="apple-touch-icon" href="icons/icon-192.png">
+    <script>try { var t = localStorage.getItem('oo_theme'); document.documentElement.dataset.theme = t === 'dark' ? 'dark' : 'light'; } catch (e) { document.documentElement.dataset.theme = 'light'; }</script>
+    <link rel="stylesheet" href="style.css?v=1.2.0">
+</head>
+<body>
+<div class="alarm" id="alarm" hidden></div>
+
+<header class="bar">
+    <div class="brand">
+        <span class="logo" aria-hidden="true">O</span>
+        <span class="brand-t"><b>Oracle of Omaha</b><small>(The Nightmare)</small></span>
+    </div>
+    <button class="mkt-pick" id="mkt-pick" aria-label="Choose a market"><span id="mkt-name">—</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+    <span class="mkt-price" id="mkt-price">—</span>
+    <div class="bar-r">
+        <span class="conn" id="conn" title="Connection to Deriv"><i class="dot"></i><span id="conn-t">Connecting</span></span>
+        <button class="icon" id="bell" aria-label="Alerts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="badge" id="bell-n" hidden>0</span></button>
+        <button class="icon" id="theme" aria-label="Light or dark"></button>
+    </div>
+</header>
+
+<div class="layout">
+    <aside class="pane markets" id="v-markets">
+        <div class="pane-h"><h2>Markets</h2><span class="muted" id="mk-count"></span></div>
+        <div class="mk-list" id="mk-list"></div>
+    </aside>
+
+    <main class="chart-area" id="v-chart">
+        <div class="toolbar">
+            <div class="seg" id="tf">
+                <button data-tf="60">1m</button><button data-tf="300">5m</button><button data-tf="900">15m</button><button data-tf="1800">30m</button>
+            </div>
+            <div class="tools" id="tools">
+                <div class="draw-wrap">
+                    <button class="tool" id="draw-btn" aria-expanded="false" aria-controls="drawer" title="Drawing tools"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg><span id="draw-lbl">Draw</span></button>
+                    <div class="drawer" id="drawer" hidden>
+                        <button data-tool="line"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2.2"/><path d="M7.5 12H21"/></svg><span><b>Line</b><small>From a candle to the right</small></span></button>
+                        <button data-tool="hline"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/></svg><span><b>Horizontal line</b><small>Straight across the whole chart</small></span></button>
+                        <button data-tool="fifty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 19h16"/><path d="M4 12h16" stroke-width="2.6"/><path d="M6 5l12 14" stroke-dasharray="2 2.5"/></svg><span><b>50% tool</b><small>High to low: above the 50% or below?</small></span></button>
+                        <button data-tool="long"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="9" rx="1"/><rect x="4" y="13" width="16" height="7" rx="1"/></svg><span><b>Long</b><small>Risk to reward for a buy</small></span></button>
+                        <button data-tool="short"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="7" rx="1"/><rect x="4" y="11" width="16" height="9" rx="1"/></svg><span><b>Short</b><small>Risk to reward for a sell</small></span></button>
+                    </div>
+                </div>
+                <button class="tool" data-tool="alert" title="Alert: tap the chart at a price"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M12 2v1M19 4l-1 1"/></svg><span>Alert</span></button>
+                <button class="tool mag" id="magnet" aria-label="Magnet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v8a6 6 0 0 0 12 0V3"/><path d="M6 7h4M14 7h4M10 3v8a2 2 0 0 0 4 0V3"/></svg><span>Magnet</span></button>
+                <button class="tool ghost" id="fit" title="Show the whole current 4h block"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span>4h</span></button>
+            </div>
+        </div>
+        <div class="chart-wrap" id="chart-wrap">
+            <div class="hint" id="hint" hidden></div>
+            <canvas id="chart"></canvas>
+            <div class="sel-bar" id="sel-bar" hidden></div>
+            <div class="loading" id="loading">Loading the chart…</div>
+        </div>
+    </main>
+
+    <aside class="pane side" id="v-side">
+        <div class="tabs" id="side-tabs">
+            <button data-side="alerts" class="on">Alerts <span class="n" id="al-n"></span></button>
+            <button data-side="trades">Trades</button>
+        </div>
+        <section id="p-alerts" class="side-p">
+            <div class="note-box" id="notify-box"></div>
+            <h3>Waiting</h3>
+            <div id="al-wait" class="list"></div>
+            <h3>Rang</h3>
+            <div id="al-hit" class="list"></div>
+        </section>
+        <section id="p-trades" class="side-p" hidden>
+            <div class="seg small" id="tr-seg"><button data-tr="open" class="on">Active</button><button data-tr="closed">Closed</button></div>
+            <div id="tr-list" class="list"></div>
+            <p class="muted small-t">Shows the trades from your Scanner (paper and MT5 demo) on this computer. Trading from this app comes later.</p>
+        </section>
+    </aside>
+</div>
+
+<nav class="bottom" id="bottom">
+    <button data-view="markets"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>Markets</span></button>
+    <button data-view="chart" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5M4 19h16"/><path d="M8 15l3-4 3 2 5-6"/></svg><span>Chart</span></button>
+    <button data-view="alerts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span>Alerts</span></button>
+    <button data-view="trades"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18M3 12h18M3 17h12"/></svg><span>Trades</span></button>
+</nav>
+
+<script>
+(function () {
+    var BUILD = '1.2.0';
+    var paths = ['deriv-api.js', '../deriv-api.js'], i = 0;
+    function next() {
+        if (i >= paths.length) { document.getElementById('conn-t').textContent = 'Could not load deriv-api.js'; return; }
+        var s = document.createElement('script');
+        s.src = paths[i++] + '?v=' + BUILD;
+        s.onload = function () { window.DerivAPI ? boot() : next(); };
+        s.onerror = next;
+        document.head.appendChild(s);
+    }
+    function boot() { var s = document.createElement('script'); s.src = 'app.js?v=' + BUILD; document.body.appendChild(s); }
+    next();
+})();
+</script>
+</body>
+</html>

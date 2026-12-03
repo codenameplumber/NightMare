@@ -1,0 +1,213 @@
+/* Oracle of Omaha (The Nightmare) — light first, dark on the switch, phone first. */
+:root, :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f6f7f9;
+    --pan: #ffffff;
+    --pan2: #f2f4f7;
+    --bd: #e4e7ec;
+    --bd2: #d0d5dd;
+    --tx: #101828;
+    --mut: #667085;
+    --up: #12b76a;
+    --up-d: #039855;
+    --dn: #f04438;
+    --dn-d: #d92d20;
+    --ac: #2e62f5;
+    --ac-bg: rgba(46, 98, 245, .09);
+    --up-bg: rgba(18, 183, 106, .10);
+    --dn-bg: rgba(240, 68, 56, .09);
+    --amber: #f79009;
+    --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 6px 18px rgba(16, 24, 40, .06);
+    --r: 12px;
+}
+:root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0c0f14;
+    --pan: #141922;
+    --pan2: #10141b;
+    --bd: #222a36;
+    --bd2: #2f3a4a;
+    --tx: #e7ecf3;
+    --mut: #8b97a8;
+    --up: #32d583;
+    --up-d: #12b76a;
+    --dn: #f97066;
+    --dn-d: #f04438;
+    --ac: #5b8bff;
+    --ac-bg: rgba(91, 139, 255, .14);
+    --up-bg: rgba(50, 213, 131, .12);
+    --dn-bg: rgba(249, 112, 102, .12);
+    --amber: #fdb022;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 6px 18px rgba(0, 0, 0, .25);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; }
+body {
+    background: var(--bg); color: var(--tx);
+    font-family: "Segoe UI Variable Text", "Segoe UI", Inter, system-ui, -apple-system, Roboto, sans-serif;
+    font-size: 14px; line-height: 1.4;
+    display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
+    overscroll-behavior: none;
+}
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.muted { color: var(--mut); }
+.num { font-variant-numeric: tabular-nums; }
+
+/* ---------------------------------------------------------------- top bar */
+.bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; padding-top: max(10px, env(safe-area-inset-top)); background: var(--pan); border-bottom: 1px solid var(--bd); flex: none; }
+.brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.logo { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; font-weight: 800; font-size: 17px; color: #fff; background: linear-gradient(135deg, #2e62f5, #7a5af8); flex: none; }
+.brand-t b { display: block; font-size: 15px; font-weight: 700; letter-spacing: -.01em; line-height: 1.1; white-space: nowrap; }
+.brand-t small { display: block; font-size: 11.5px; color: var(--mut); white-space: nowrap; }
+.mkt-pick { display: none; align-items: center; gap: 4px; padding: 6px 10px; border-radius: 9px; background: var(--pan2); border: 1px solid var(--bd); font-weight: 700; font-size: 14px; white-space: nowrap; }
+.mkt-pick svg { width: 16px; height: 16px; }
+.mkt-price { font-weight: 700; font-variant-numeric: tabular-nums; font-size: 15px; margin-left: 6px; }
+.mkt-price.up { color: var(--up-d); } .mkt-price.dn { color: var(--dn-d); }
+.bar-r { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.icon { position: relative; width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; border: 1px solid var(--bd); background: var(--pan); }
+.icon:active { transform: scale(.96); }
+.badge { position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--dn); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+.bell-ring svg { animation: ring 1s ease-in-out infinite; color: var(--dn); }
+@keyframes ring { 0%, 100% { transform: rotate(0); } 15% { transform: rotate(14deg); } 30% { transform: rotate(-12deg); } 45% { transform: rotate(8deg); } 60% { transform: rotate(-4deg); } }
+.conn { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mut); padding: 0 6px; }
+.conn .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
+.conn.live .dot { background: var(--up); box-shadow: 0 0 0 3px var(--up-bg); }
+.conn.bad .dot { background: var(--dn); }
+
+/* ---------------------------------------------------------------- layout: three panes on a wide screen */
+.layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 260px minmax(0, 1fr) 330px; }
+.pane { background: var(--pan); min-height: 0; overflow-y: auto; }
+.markets { border-right: 1px solid var(--bd); }
+.side { border-left: 1px solid var(--bd); }
+.pane-h { display: flex; align-items: baseline; justify-content: space-between; padding: 14px 14px 8px; position: sticky; top: 0; background: var(--pan); z-index: 1; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--mut); font-weight: 700; }
+h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--mut); font-weight: 700; margin: 16px 14px 6px; }
+.bottom { display: none; }
+
+/* markets */
+.mk-list { display: flex; flex-direction: column; padding: 0 8px 12px; }
+.mk { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 10px; padding: 10px 10px; border-radius: 10px; text-align: left; }
+.mk:hover { background: var(--pan2); }
+.mk.on { background: var(--ac-bg); }
+.mk .nm { font-weight: 700; }
+.mk .sub { font-size: 12px; color: var(--mut); }
+.mk .px { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.mk .ch { font-size: 12px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.mk .ch.up { color: var(--up-d); } .mk .ch.dn { color: var(--dn-d); }
+.mk .al { display: inline-flex; align-items: center; gap: 3px; color: var(--ac); font-size: 11.5px; font-weight: 600; }
+.mk .al svg { width: 13px; height: 13px; }
+.flash-up { animation: fu .6s; } .flash-dn { animation: fd .6s; }
+@keyframes fu { from { color: var(--up); } } @keyframes fd { from { color: var(--dn); } }
+
+/* ---------------------------------------------------------------- chart */
+.chart-area { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+.toolbar { display: flex; align-items: center; gap: 10px; padding: 10px 12px; flex-wrap: wrap; flex: none; }
+.seg { display: inline-flex; background: var(--pan2); border: 1px solid var(--bd); border-radius: 10px; padding: 3px; gap: 2px; }
+.seg button { padding: 5px 12px; border-radius: 7px; font-weight: 600; font-size: 13px; color: var(--mut); }
+.seg button.on { background: var(--pan); color: var(--tx); box-shadow: var(--shadow); }
+.seg.small button { padding: 4px 10px; font-size: 12.5px; }
+.tools { display: flex; gap: 6px; margin-left: auto; }
+.tool { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 10px; border: 1px solid var(--bd); background: var(--pan); font-weight: 600; font-size: 13px; }
+.tool svg { width: 18px; height: 18px; }
+.tool.on { border-color: var(--ac); color: var(--ac); background: var(--ac-bg); }
+.tool[data-tool="long"].on { border-color: var(--up); color: var(--up-d); background: var(--up-bg); }
+.tool[data-tool="short"].on { border-color: var(--dn); color: var(--dn-d); background: var(--dn-bg); }
+.hint { margin: 0 12px 8px; padding: 8px 12px; border-radius: 10px; background: var(--ac-bg); color: var(--ac); font-weight: 600; font-size: 13px; flex: none; }
+.chart-wrap { position: relative; flex: 1; min-height: 0; margin: 0 12px 12px; background: var(--pan); border: 1px solid var(--bd); border-radius: var(--r); overflow: hidden; box-shadow: var(--shadow); }
+canvas#chart { display: block; width: 100%; height: 100%; touch-action: none; }
+.loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--mut); background: var(--pan); }
+.loading[hidden] { display: none; }
+.sel-bar { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; background: var(--tx); color: var(--pan); padding: 8px 8px 8px 14px; border-radius: 12px; font-size: 13px; font-weight: 600; box-shadow: var(--shadow); white-space: nowrap; }
+.sel-bar button { padding: 6px 10px; border-radius: 8px; background: rgba(255, 255, 255, .14); color: inherit; font-weight: 700; }
+.sel-bar button.del { background: var(--dn); color: #fff; }
+
+/* ---------------------------------------------------------------- side panel: alerts and trades */
+.tabs { display: flex; gap: 4px; padding: 12px 12px 0; position: sticky; top: 0; background: var(--pan); z-index: 1; border-bottom: 1px solid var(--bd); }
+.tabs button { padding: 9px 12px; font-weight: 700; color: var(--mut); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tabs button.on { color: var(--tx); border-color: var(--ac); }
+.tabs .n { font-size: 11.5px; color: var(--ac); }
+.side-p { padding-bottom: 20px; }
+.side-p .seg { margin: 12px 14px 4px; }
+.list { display: flex; flex-direction: column; gap: 6px; padding: 0 12px; }
+.row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--bd); background: var(--pan); }
+.row .ic { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; background: var(--ac-bg); color: var(--ac); }
+.row .ic.up { background: var(--up-bg); color: var(--up-d); } .row .ic.dn { background: var(--dn-bg); color: var(--dn-d); }
+.row .ic svg { width: 17px; height: 17px; }
+.row b { display: block; font-size: 13.5px; }
+.row small { display: block; color: var(--mut); font-size: 12px; }
+.row .x { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--mut); }
+.row .x:hover { background: var(--pan2); color: var(--dn); }
+.row .x svg { width: 16px; height: 16px; }
+.row.hit { background: var(--pan2); }
+.row .pl { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.row .pl.up { color: var(--up-d); } .row .pl.dn { color: var(--dn-d); }
+.empty { color: var(--mut); font-size: 13px; padding: 6px 2px; }
+.note-box { margin: 12px 12px 0; padding: 10px 12px; border-radius: 10px; background: var(--pan2); border: 1px solid var(--bd); font-size: 12.5px; color: var(--mut); display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+.note-box button { padding: 6px 12px; border-radius: 8px; background: var(--ac); color: #fff; font-weight: 700; white-space: nowrap; }
+.note-box.ok { color: var(--up-d); }
+.small-t { font-size: 12px; padding: 12px 14px; }
+
+/* ---------------------------------------------------------------- the alarm banner */
+.alarm { position: fixed; left: 10px; right: 10px; top: max(10px, env(safe-area-inset-top)); z-index: 100; background: var(--dn-d); color: #fff; border-radius: 14px; padding: 14px 16px; font-weight: 700; font-size: 15px; box-shadow: 0 10px 30px rgba(0, 0, 0, .3); display: flex; align-items: center; gap: 12px; cursor: pointer; animation: alarm-in .25s ease-out; }
+.alarm[hidden] { display: none; }
+.alarm svg { width: 26px; height: 26px; animation: ring 1s ease-in-out infinite; }
+.alarm small { display: block; font-weight: 500; font-size: 12.5px; opacity: .92; }
+@keyframes alarm-in { from { transform: translateY(-20px); opacity: 0; } }
+
+/* ---------------------------------------------------------------- phone: one view at a time, bottom tabs */
+@media (max-width: 1023px) {
+    .layout { grid-template-columns: minmax(0, 1fr); }
+    .pane, .chart-area { display: none; }
+    body[data-view="markets"] .markets { display: block; border: 0; }
+    body[data-view="chart"] .chart-area { display: flex; }
+    body[data-view="alerts"] .side, body[data-view="trades"] .side { display: block; border: 0; }
+    body[data-view="alerts"] .tabs, body[data-view="trades"] .tabs { display: none; }
+    .brand-t small { display: none; }
+    .brand-t b { font-size: 14px; }
+    .mkt-pick { display: inline-flex; }
+    .conn #conn-t { display: none; }
+    .bottom { display: flex; flex: none; background: var(--pan); border-top: 1px solid var(--bd); padding-bottom: env(safe-area-inset-bottom); }
+    .bottom button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0 7px; font-size: 11.5px; font-weight: 600; color: var(--mut); }
+    .bottom button.on { color: var(--ac); }
+    .bottom svg { width: 22px; height: 22px; }
+    .toolbar { padding: 8px 10px; gap: 8px; }
+    .tools { margin-left: 0; width: 100%; }
+    .tool { flex: 1; justify-content: center; padding: 7px 6px; }
+    .chart-wrap { margin: 0 8px 8px; }
+    .seg { width: 100%; } .seg button { flex: 1; }
+}
+@media (max-width: 420px) {
+    .brand-t { display: none; }
+    .mkt-price { font-size: 14px; margin-left: 0; }
+}
+
+/* elements hidden with the hidden attribute stay hidden even when their class sets display */
+[hidden] { display: none !important; }
+@media (max-width: 1023px) { .side-p .seg { width: calc(100% - 28px); } }
+
+/* the line tool and the magnet */
+.tool[data-tool="line"].on { border-color: #7a5af8; color: #7a5af8; background: rgba(122, 90, 248, .1); }
+.tool.mag.on { border-color: #7a5af8; color: #7a5af8; background: rgba(122, 90, 248, .1); }
+@media (max-width: 1023px) {
+    .tools { gap: 5px; }
+    .tool { flex-direction: column; gap: 2px; padding: 6px 2px; font-size: 11px; min-width: 0; }
+    .tool svg { width: 19px; height: 19px; }
+}
+
+/* the hint floats over the top of the chart, so picking a tool never moves the chart under your finger */
+.chart-wrap .hint { position: absolute; top: 8px; left: 8px; right: 72px; margin: 0; z-index: 2; pointer-events: none; box-shadow: var(--shadow); background: color-mix(in srgb, var(--pan) 82%, var(--ac)); }
+.chart-wrap .hint { top: auto; bottom: 30px; }
+
+/* the Draw button and its drawer */
+.draw-wrap { position: relative; display: inline-flex; }
+#draw-btn.on { border-color: var(--ac); color: var(--ac); background: var(--ac-bg); }
+.drawer { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: 270px; padding: 6px; background: var(--pan); border: 1px solid var(--bd); border-radius: 14px; box-shadow: 0 12px 32px rgba(16, 24, 40, .16); display: flex; flex-direction: column; gap: 2px; }
+.drawer button { display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 10px; text-align: left; }
+.drawer button:hover { background: var(--pan2); }
+.drawer button.on { background: var(--ac-bg); color: var(--ac); }
+.drawer button b { display: block; font-size: 13.5px; }
+.drawer button small { display: block; font-size: 12px; color: var(--mut); font-weight: 500; }
+.drawer svg { width: 22px; height: 22px; }
+@media (max-width: 1023px) { .draw-wrap { flex: 1; } .draw-wrap > .tool { width: 100%; } .drawer { width: min(300px, calc(100vw - 24px)); } }
