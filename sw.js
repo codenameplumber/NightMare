@@ -1,8 +1,8 @@
 // Oracle of Omaha — the app's background worker. It keeps a copy of the app's own files so it opens fast and installs
 // as an app, and it shows the alert notifications (a phone needs them to come from here). Prices always come live
 // from Deriv; nothing about prices is kept here.
-const CACHE = 'oo-shell-1.6.0';
-const SHELL = ['./', 'index.html', 'style.css?v=1.6.0', 'app.js?v=1.6.0', 'deriv-api.js?v=1.6.0', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
+const CACHE = 'oo-shell-1.12.0';
+const SHELL = ['./', 'index.html', 'style.css?v=1.12.0', 'setup.js?v=1.12.0', 'app.js?v=1.12.0', 'deriv-api.js?v=1.12.0', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
     e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

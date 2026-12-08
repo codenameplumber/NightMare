@@ -314,3 +314,103 @@ canvas#chart { display: block; width: 100%; height: 100%; touch-action: none; }
     .tk-btns button { padding: 9px 12px; }
     body[data-view="trades"] .side { display: block; border: 0; }
 }
+
+/* ---------------------------------------------------------------- 1.7.0: 2m / 3m, R:R or % for the target, SL / TP on an open trade */
+.sel-bar .mseg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: rgba(255, 255, 255, .14); }
+.sel-bar .mseg button { padding: 4px 9px; border-radius: 7px; background: transparent; }
+.sel-bar .mseg button.on { background: #fff; color: #101828; }
+.sel-bar input.q { width: 58px; }
+.sel-bar button:disabled { opacity: .5; }
+@media (max-width: 1023px) {
+    .tfrow .seg { min-width: 0; }
+    .tfrow .seg button { padding: 5px 2px; min-width: 0; font-size: 12.5px; }
+    .sel-bar input.q { width: 52px; }
+}
+
+/* ---------------------------------------------------------------- 1.8.0: Buy / Sell straight from the chart (no box) */
+.quick { position: absolute; top: 30px; left: 8px; z-index: 3; display: flex; gap: 6px; }
+.quick button { padding: 5px 14px; border-radius: 8px; font-weight: 800; font-size: 12.5px; color: #fff; box-shadow: var(--shadow); }
+.quick .q-sell { background: var(--dn-d); } .quick .q-buy { background: var(--up-d); }
+.tk-side { display: flex; gap: 4px; padding: 3px; border-radius: 10px; background: var(--pan2); border: 1px solid var(--bd); }
+.tk-side button { flex: 1; padding: 6px; border-radius: 7px; font-weight: 800; color: var(--mut); }
+.tk-side button.on.dn { background: var(--dn-d); color: #fff; } .tk-side button.on.up { background: var(--up-d); color: #fff; }
+.tk-q { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-weight: 600; }
+.tk-q label { display: inline-flex; align-items: center; gap: 5px; }
+.tk-q input { width: 92px; padding: 5px 7px; border-radius: 7px; border: 1px solid var(--bd2); background: var(--pan); color: var(--tx); font: inherit; font-weight: 700; }
+.tk-q label.sm input { width: 58px; }
+.tk-q .mseg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--pan2); border: 1px solid var(--bd); }
+.tk-q .mseg button { padding: 3px 9px; border-radius: 7px; font-weight: 700; color: var(--mut); }
+.tk-q .mseg button.on { background: var(--pan); color: var(--tx); box-shadow: var(--shadow); }
+
+/* ---------------------------------------------------------------- 1.9.0: the chance your stop / target is touched before the hour ends */
+.tk-rows .tk-ch { grid-template-columns: auto minmax(0, 1fr); }
+.tk-rows .tk-ch dd { font-weight: 600; }
+.tk-rows .tk-ch .usd { display: none; }
+
+/* ---------------------------------------------------------------- 1.10.0: the Setup tab (MACD crosses) */
+.su-form { padding: 0 12px 12px; display: flex; flex-direction: column; gap: 9px; font-size: 13px; }
+.su-f { display: flex; align-items: center; gap: 8px; }
+.su-f > span:first-child { flex: 1; color: var(--mut); font-weight: 600; }
+.su-f select { padding: 5px 7px; border-radius: 7px; border: 1px solid var(--bd2); background: var(--pan); color: var(--tx); font: inherit; font-size: 13px; }
+.su-f .su-seg { width: auto; }
+.su-mk { display: flex; flex-wrap: wrap; gap: 5px; }
+.su-mk .chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--bd); border-radius: 999px; padding: 3px 9px 3px 6px; font-size: 12px; color: var(--mut); cursor: pointer; }
+.su-mk .chip.on { color: var(--tx); border-color: var(--bd2); background: var(--pan2); }
+.su-mk input, .su-checks input { accent-color: var(--ac); }
+.su-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.su-checks label { display: inline-flex; align-items: center; gap: 5px; }
+.su-test { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.su-test button { padding: 6px 14px; border-radius: 8px; background: var(--ac); color: #fff; font-weight: 700; }
+#su-reach { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--mut); }
+#su-reach .ok { color: var(--up-d); } #su-reach .bad { color: var(--dn-d); }
+.su-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--bd); border-left: 4px solid var(--bd2); background: var(--pan); color: var(--tx); width: 100%; cursor: pointer; }
+.su-card *, .su-line * { pointer-events: none; }        /* the tap always lands on the card itself */
+.su-card.up { border-left-color: var(--up); } .su-card.dn { border-left-color: var(--dn); }
+.su-card.forming { border-style: dashed; border-left-style: solid; }
+.su-card.cur { box-shadow: 0 0 0 2px var(--ac-bg); border-color: var(--ac); }
+.su-card.new { animation: su-flash 1.2s ease-out 3; }
+@keyframes su-flash { 0% { box-shadow: 0 0 0 3px var(--ac); } 100% { box-shadow: 0 0 0 0 transparent; } }
+.su-card .su-l { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.su-card .su-l b { font-size: 15px; }
+.su-card em { font-style: normal; font-size: 12px; font-weight: 700; }
+.su-card.up em { color: var(--up-d); } .su-card.dn em { color: var(--dn-d); }
+.su-card small { color: var(--mut); font-size: 11.5px; }
+.su-card .su-r { display: flex; flex-direction: column; align-items: flex-end; }
+.su-card .su-r b { font-size: 24px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.su-card .su-px { grid-column: 1 / -1; font-variant-numeric: tabular-nums; }
+.su-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; text-align: left; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--bd); background: var(--pan); color: var(--tx); width: 100%; font-size: 12.5px; cursor: pointer; }
+.su-line b { font-size: 13px; }
+.su-line .up { color: var(--up-d); font-weight: 600; } .su-line .dn { color: var(--dn-d); font-weight: 600; }
+.su-line small { color: var(--mut); font-size: 11.5px; }
+.su-line .su-ch { grid-row: 1 / span 2; grid-column: 2; align-self: center; text-align: right; color: var(--mut); }
+.su-line .su-ch b { color: var(--tx); font-size: 14px; }
+.su-line > span:not(.su-ch), .su-line > small { grid-column: 1; }
+.su-line.off { opacity: .6; }
+.su-h.short { color: var(--amber); font-weight: 600; }
+.su-hint { grid-column: 1 / -1; margin: 0; color: var(--mut); font-size: 11.5px; line-height: 1.35; }
+.su-line.cur { border-color: var(--ac); }
+.su-log { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; font-size: 12.5px; padding: 6px 4px; border-bottom: 1px solid var(--bd); }
+.su-log small { display: block; color: var(--mut); font-size: 11.5px; }
+.bottom button { position: relative; }
+.nav-dot { position: absolute; top: 6px; left: calc(50% + 8px); width: 8px; height: 8px; border-radius: 50%; background: var(--dn); }
+/* Chart only (PC): hide the market list, the side panel, or both. A phone already shows one thing at a time. */
+.wide-btn, .pane-x { display: none; }
+@media (min-width: 1024px) {
+    .wide-btn { display: grid; }
+    .wide-btn.on { background: var(--ac-bg); color: var(--ac); border-color: var(--ac); }
+    .wide-btn .nav-dot { top: 3px; left: auto; right: 3px; }
+    .pane-x { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; color: var(--mut); align-self: center; }
+    .pane-x:hover { background: var(--pan2); color: var(--tx); }
+    .pane-x svg { width: 16px; height: 16px; }
+    .tabs .pane-x { margin: 0 0 6px auto; padding: 0; border: 0; }
+    body.no-l .markets, body.no-r .side { display: none; }
+    body.no-l .layout { grid-template-columns: minmax(0, 1fr) 330px; }
+    body.no-r .layout { grid-template-columns: 260px minmax(0, 1fr); }
+    body.no-l.no-r .layout { grid-template-columns: minmax(0, 1fr); }
+    body.no-l .mkt-pick { display: inline-flex; }
+}
+@media (max-width: 1023px) {
+    body[data-view="setup"] .side { display: block; border: 0; }
+    body[data-view="setup"] .tabs { display: none; }
+    .bottom button { font-size: 11px; }
+}
