@@ -1,0 +1,20 @@
+{
+  "checkOpen": true,
+  "checkMacd": true,
+  "checkDom": true,
+  "macdZero": true,
+  "alertReady": true,
+  "tgReady": true,
+  "tgEntry": true,
+  "macdTf": 300,
+  "macdBack": 2,
+  "domRatio": 1,
+  "red1m": 3,
+  "red5m": 2,
+  "nearHigh": 1,
+  "breakBy": "close",
+  "stopPad": 0,
+  "rr": 2,
+  "perHour": 2,
+  "watch": null
+}

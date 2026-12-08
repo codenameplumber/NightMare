@@ -13,7 +13,7 @@
     <link rel="icon" href="icons/icon-192.png">
     <link rel="apple-touch-icon" href="icons/icon-192.png">
     <script>try { var t = localStorage.getItem('oo_theme'); document.documentElement.dataset.theme = t === 'dark' ? 'dark' : 'light'; } catch (e) { document.documentElement.dataset.theme = 'light'; }</script>
-    <link rel="stylesheet" href="style.css?v=1.2.0">
+    <link rel="stylesheet" href="style.css?v=1.6.0">
 </head>
 <body>
 <div class="alarm" id="alarm" hidden></div>
@@ -40,8 +40,12 @@
 
     <main class="chart-area" id="v-chart">
         <div class="toolbar">
-            <div class="seg" id="tf">
-                <button data-tf="60">1m</button><button data-tf="300">5m</button><button data-tf="900">15m</button><button data-tf="1800">30m</button>
+            <div class="tfrow">
+                <div class="seg" id="tf">
+                    <button data-tf="60">1m</button><button data-tf="300">5m</button><button data-tf="900">15m</button><button data-tf="1800">30m</button><button data-tf="3600">1h</button>
+                </div>
+                <label class="icon sm date-btn" title="Go to a date"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><input type="date" id="date-in" aria-label="Go to a date"></label>
+                <button class="icon sm" id="now-btn" title="Back to now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h12M12 6l6 6-6 6M20 5v14"/></svg></button>
             </div>
             <div class="tools" id="tools">
                 <div class="draw-wrap">
@@ -56,13 +60,25 @@
                 </div>
                 <button class="tool" data-tool="alert" title="Alert: tap the chart at a price"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M12 2v1M19 4l-1 1"/></svg><span>Alert</span></button>
                 <button class="tool mag" id="magnet" aria-label="Magnet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v8a6 6 0 0 0 12 0V3"/><path d="M6 7h4M14 7h4M10 3v8a2 2 0 0 0 4 0V3"/></svg><span>Magnet</span></button>
+                <button class="tool" id="cross-btn" title="Crosshair"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v6M12 15v6M3 12h6M15 12h6"/></svg><span>Cross</span></button>
+                <div class="draw-wrap eye-wrap">
+                    <button class="tool" id="eye-btn" aria-expanded="false" aria-controls="eye-menu" title="Show or hide your drawings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span>Show</span></button>
+                    <div class="drawer eye-menu" id="eye-menu" hidden>
+                        <button data-hide="lines"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/></svg><span><b>Lines</b><small>Lines and horizontal lines</small></span><em>Shown</em></button>
+                        <button data-hide="fifty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 19h16"/><path d="M4 12h16" stroke-width="2.6"/></svg><span><b>50% tools</b><small>Your 50% measurements</small></span><em>Shown</em></button>
+                        <button data-hide="rr"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="9" rx="1"/><rect x="4" y="13" width="16" height="7" rx="1"/></svg><span><b>Risk:reward</b><small>Long and short boxes</small></span><em>Shown</em></button>
+                        <button data-hide="alerts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/></svg><span><b>Alert lines</b><small>They still ring when hidden</small></span><em>Shown</em></button>
+                    </div>
+                </div>
                 <button class="tool ghost" id="fit" title="Show the whole current 4h block"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span>4h</span></button>
             </div>
         </div>
         <div class="chart-wrap" id="chart-wrap">
             <div class="hint" id="hint" hidden></div>
+            <button class="hist-chip" id="hist" hidden>Back to now ›</button>
             <canvas id="chart"></canvas>
             <div class="sel-bar" id="sel-bar" hidden></div>
+            <div class="ticket" id="ticket" hidden></div>
             <div class="loading" id="loading">Loading the chart…</div>
         </div>
     </main>
@@ -70,7 +86,7 @@
     <aside class="pane side" id="v-side">
         <div class="tabs" id="side-tabs">
             <button data-side="alerts" class="on">Alerts <span class="n" id="al-n"></span></button>
-            <button data-side="trades">Trades</button>
+            <button data-side="trades">Trades <span class="n" id="tr-n"></span></button>
         </div>
         <section id="p-alerts" class="side-p">
             <div class="note-box" id="notify-box"></div>
@@ -80,9 +96,11 @@
             <div id="al-hit" class="list"></div>
         </section>
         <section id="p-trades" class="side-p" hidden>
+            <div class="note-box" id="nm-status">Looking for the MT5 bridge…</div>
+            <details class="su-set" id="nm-set"><summary>Trade settings <small>risk, protective stop, trades an hour</small></summary><form id="nm-form" class="set-form" autocomplete="off"></form></details>
             <div class="seg small" id="tr-seg"><button data-tr="open" class="on">Active</button><button data-tr="closed">Closed</button></div>
             <div id="tr-list" class="list"></div>
-            <p class="muted small-t">Shows the trades from your Scanner (paper and MT5 demo) on this computer. Trading from this app comes later.</p>
+            <p class="muted small-t">Chart trades go to MT5 demo through the bridge only when you press Approve. To trade: draw a Long or Short box, then press Trade. The Scanner's trades (paper and MT5 demo) show here too.</p>
         </section>
     </aside>
 </div>
@@ -96,7 +114,7 @@
 
 <script>
 (function () {
-    var BUILD = '1.2.0';
+    var BUILD = '1.6.0';
     var paths = ['deriv-api.js', '../deriv-api.js'], i = 0;
     function next() {
         if (i >= paths.length) { document.getElementById('conn-t').textContent = 'Could not load deriv-api.js'; return; }

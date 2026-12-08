@@ -211,3 +211,106 @@ canvas#chart { display: block; width: 100%; height: 100%; touch-action: none; }
 .drawer button small { display: block; font-size: 12px; color: var(--mut); font-weight: 500; }
 .drawer svg { width: 22px; height: 22px; }
 @media (max-width: 1023px) { .draw-wrap { flex: 1; } .draw-wrap > .tool { width: 100%; } .drawer { width: min(300px, calc(100vw - 24px)); } }
+
+/* the timeframe row: timeframes, a date, back to now */
+.tfrow { display: flex; align-items: center; gap: 6px; }
+.icon.sm { width: 34px; height: 34px; border-radius: 9px; }
+.icon.sm svg { width: 18px; height: 18px; }
+.date-btn { position: relative; cursor: pointer; overflow: hidden; }
+.date-btn input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; border: 0; }
+.hist-chip { position: absolute; top: 30px; left: 50%; transform: translateX(-50%); z-index: 3; background: var(--ac); color: #fff; font-weight: 700; font-size: 12.5px; padding: 6px 12px; border-radius: 999px; box-shadow: var(--shadow); white-space: nowrap; }
+#cross-btn.on, #eye-btn.on { border-color: var(--ac); color: var(--ac); background: var(--ac-bg); }
+.eye-menu { left: auto; right: 0; }
+.eye-menu button { width: 100%; }
+.eye-menu em { margin-left: auto; font-style: normal; font-size: 12px; font-weight: 700; color: var(--up-d); }
+.eye-menu button.off { opacity: .6; }
+.eye-menu button.off em { color: var(--mut); }
+/* the bar under the chart: room to wrap on a phone, and the typed R:R values */
+.sel-bar { flex-wrap: wrap; justify-content: center; max-width: calc(100% - 16px); white-space: normal; }
+.sel-bar label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.sel-bar input { width: 92px; padding: 5px 7px; border-radius: 7px; border: 0; font: inherit; font-size: 13px; color: #101828; background: #fff; }
+.sel-bar .err { color: #fda29b; font-size: 12px; flex-basis: 100%; text-align: center; }
+.sel-bar .err:empty { display: none; }
+@media (max-width: 1023px) {
+    .tfrow { width: 100%; }
+    .tfrow .seg { flex: 1; }
+    .eye-wrap { flex: 1; } .eye-wrap > .tool { width: 100%; }
+    .sel-bar { bottom: 8px; padding: 8px; gap: 6px; font-size: 12px; }
+    .sel-bar button { padding: 6px 9px; }
+    .sel-bar input { width: 78px; }
+}
+
+/* ---------------------------------------------------------------- 1.4.0: status boxes and settings forms (used by the trade settings) */
+.note-box.bad { color: var(--dn-d); background: var(--dn-bg); border-color: transparent; }
+.note-box.live { color: var(--tx); }
+.note-box .eng-t { display: flex; flex-direction: column; gap: 2px; }
+.note-box .eng-t b { font-size: 13px; }
+.note-box .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--up); box-shadow: 0 0 0 3px var(--up-bg); flex: none; }
+.su-set { margin: 12px 12px 0; border: 1px solid var(--bd); border-radius: 10px; background: var(--pan); }
+.su-set summary { cursor: pointer; padding: 10px 12px; font-weight: 700; font-size: 13px; list-style: none; display: flex; align-items: baseline; gap: 8px; }
+.su-set summary::-webkit-details-marker { display: none; }
+.su-set summary::before { content: '\25B8'; color: var(--mut); }
+.su-set[open] summary::before { content: '\25BE'; }
+.su-set summary small { font-weight: 500; color: var(--mut); font-size: 12px; }
+.set-form { padding: 0 12px 12px; display: flex; flex-direction: column; gap: 10px; }
+.set-form fieldset { border: 0; display: flex; flex-direction: column; gap: 6px; }
+.set-form legend { font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--mut); margin-bottom: 4px; }
+.set-form label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.set-form label > span { flex: 1; }
+.set-form input[type="number"], .set-form select { width: 86px; padding: 5px 7px; border-radius: 7px; border: 1px solid var(--bd2); background: var(--pan); color: var(--tx); font: inherit; font-size: 13px; }
+.set-form select.wide { width: 100%; }
+.set-form input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--ac); flex: none; }
+.set-form .mk-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+.su-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.su-btns button { padding: 7px 14px; border-radius: 8px; font-weight: 700; border: 1px solid var(--bd); background: var(--pan); }
+.su-btns button.pri { background: var(--ac); border-color: var(--ac); color: #fff; }
+.su-msg { font-size: 12.5px; color: var(--up-d); min-height: 1em; }
+.su-msg.err { color: var(--dn-d); }
+
+/* ---------------------------------------------------------------- 1.5.0: trading from the chart (MT5 demo, through the bridge) */
+.sel-bar button.trade { background: var(--ac); color: #fff; }
+.ticket { position: absolute; top: 34px; left: 10px; z-index: 6; width: 310px; max-height: calc(100% - 46px); overflow-y: auto; background: var(--pan); border: 1px solid var(--bd2); border-radius: 14px; box-shadow: 0 12px 32px rgba(16, 24, 40, .18); padding: 12px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.tk-h { display: flex; align-items: center; gap: 8px; }
+.tk-h b { font-size: 15px; font-weight: 800; }
+.tk-h b.dn { color: var(--dn-d); } .tk-h b.up { color: var(--up-d); }
+.tk-h span { font-weight: 700; font-size: 14px; }
+.tk-h small { color: var(--mut); font-size: 12px; }
+.tk-h .x { margin-left: auto; width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; color: var(--mut); flex: none; }
+.tk-h .x:hover { background: var(--pan2); }
+.tk-h .x svg { width: 16px; height: 16px; }
+.tk-risk { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 600; }
+.tk-risk input { width: 64px; padding: 5px 7px; border-radius: 7px; border: 1px solid var(--bd2); background: var(--pan); color: var(--tx); font: inherit; font-weight: 700; }
+.tk-risk b { margin-left: auto; font-variant-numeric: tabular-nums; }
+.tk-rows { display: flex; flex-direction: column; border: 1px solid var(--bd); border-radius: 10px; overflow: hidden; }
+.tk-rows > div { display: grid; grid-template-columns: minmax(0, 1fr) auto 74px; gap: 8px; align-items: baseline; padding: 7px 10px; border-top: 1px solid var(--bd); }
+.tk-rows > div:first-child { border-top: 0; }
+.tk-rows dt { color: var(--mut); font-weight: 600; }
+.tk-rows dd { font-variant-numeric: tabular-nums; font-weight: 700; text-align: right; }
+.tk-rows dd small { display: block; font-weight: 500; color: var(--mut); font-size: 11.5px; }
+.tk-rows .usd { font-weight: 800; text-align: right; font-variant-numeric: tabular-nums; }
+.tk-rows .dn { background: var(--dn-bg); } .tk-rows .dn .usd { color: var(--dn-d); }
+.tk-rows .dn2 .usd { color: var(--dn-d); opacity: .8; }
+.tk-rows .up { background: var(--up-bg); } .tk-rows .up .usd { color: var(--up-d); }
+.tk-prob { list-style: none; display: flex; flex-direction: column; gap: 4px; color: var(--dn-d); font-size: 12.5px; font-weight: 600; }
+.tk-btns { display: flex; gap: 8px; }
+.tk-btns button { padding: 10px 12px; border-radius: 10px; font-weight: 800; border: 1px solid var(--bd); }
+.tk-btns .tk-go { flex: 1; color: #fff; border: 0; }
+.tk-go.dn { background: var(--dn-d); } .tk-go.up { background: var(--up-d); }
+.tk-go:disabled { opacity: .4; cursor: not-allowed; }
+.tk-note { font-size: 11.5px; color: var(--mut); }
+.row .rt { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+.row.nm { cursor: pointer; }
+.row.nm:hover { background: var(--pan2); }
+.mini { padding: 3px 10px; border-radius: 7px; font-size: 12px; font-weight: 700; border: 1px solid var(--bd); background: var(--pan); }
+.mini.dn { color: var(--dn-d); }
+.mini.dn:hover { background: var(--dn-bg); }
+@media (max-width: 1023px) {
+    .ticket { left: 6px; right: 6px; top: auto; bottom: 6px; width: auto; max-height: 58%; padding: 10px 10px 0; gap: 7px; font-size: 12.5px; }
+    body.tk-open .sel-bar { display: none; }
+    .tk-note, .tk-h small { display: none; }
+    .tk-rows > div { padding: 5px 9px; grid-template-columns: minmax(0, 1fr) auto 70px; }
+    .tk-rows dd small { display: inline; margin-left: 6px; }
+    .tk-btns { position: sticky; bottom: 0; background: var(--pan); padding: 6px 0 10px; margin-top: -2px; }
+    .tk-btns button { padding: 9px 12px; }
+    body[data-view="trades"] .side { display: block; border: 0; }
+}
