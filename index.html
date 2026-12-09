@@ -13,7 +13,7 @@
     <link rel="icon" href="icons/icon-192.png">
     <link rel="apple-touch-icon" href="icons/icon-192.png">
     <script>try { var t = localStorage.getItem('oo_theme'); document.documentElement.dataset.theme = t === 'dark' ? 'dark' : 'light'; } catch (e) { document.documentElement.dataset.theme = 'light'; }</script>
-    <link rel="stylesheet" href="style.css?v=1.12.0">
+    <link rel="stylesheet" href="style.css?v=1.16.0">
 </head>
 <body>
 <div class="alarm" id="alarm" hidden></div>
@@ -26,6 +26,7 @@
     <button class="mkt-pick" id="mkt-pick" aria-label="Choose a market"><span id="mkt-name">—</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
     <span class="mkt-price" id="mkt-price">—</span>
     <div class="bar-r">
+        <span class="live-badge" id="live-badge" hidden>LIVE</span>
         <span class="conn" id="conn" title="Connection to Deriv"><i class="dot"></i><span id="conn-t">Connecting</span></span>
         <button class="icon" id="bell" aria-label="Alerts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="badge" id="bell-n" hidden>0</span></button>
         <button class="icon" id="theme" aria-label="Light or dark"></button>
@@ -42,7 +43,7 @@
         <div class="toolbar">
             <div class="tfrow">
                 <div class="seg" id="tf">
-                    <button data-tf="60">1m</button><button data-tf="120">2m</button><button data-tf="180">3m</button><button data-tf="300">5m</button><button data-tf="900">15m</button><button data-tf="1800">30m</button><button data-tf="3600">1h</button>
+                    <button data-tf="30" title="30 seconds: built from the ticks">30s</button><button data-tf="60">1m</button><button data-tf="120">2m</button><button data-tf="180">3m</button><button data-tf="300">5m</button><button data-tf="900">15m</button><button data-tf="1800">30m</button><button data-tf="3600">1h</button>
                 </div>
                 <label class="icon sm date-btn" title="Go to a date"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><input type="date" id="date-in" aria-label="Go to a date"></label>
                 <button class="icon sm" id="now-btn" title="Back to now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h12M12 6l6 6-6 6M20 5v14"/></svg></button>
@@ -52,8 +53,11 @@
                 <div class="draw-wrap">
                     <button class="tool" id="draw-btn" aria-expanded="false" aria-controls="drawer" title="Drawing tools"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg><span id="draw-lbl">Draw</span></button>
                     <div class="drawer" id="drawer" hidden>
+                        <button data-tool="measure"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/></svg><span><b>Measure</b><small>Points, %, candles and time from one point to another</small></span></button>
                         <button data-tool="line"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2.2"/><path d="M7.5 12H21"/></svg><span><b>Line</b><small>From a candle to the right</small></span></button>
                         <button data-tool="hline"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/></svg><span><b>Horizontal line</b><small>Straight across the whole chart</small></span></button>
+                        <button data-tool="vline"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18"/><circle cx="12" cy="12" r="2"/></svg><span><b>Vertical line</b><small>Up and down at a candle, through the MACD too</small></span></button>
+                        <button data-tool="trend"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18L19 6"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/></svg><span><b>Trend line</b><small>Two points: where it starts, where it ends</small></span></button>
                         <button data-tool="fifty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 19h16"/><path d="M4 12h16" stroke-width="2.6"/><path d="M6 5l12 14" stroke-dasharray="2 2.5"/></svg><span><b>50% tool</b><small>High to low: above the 50% or below?</small></span></button>
                         <button data-tool="long"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="9" rx="1"/><rect x="4" y="13" width="16" height="7" rx="1"/></svg><span><b>Long</b><small>Risk to reward for a buy</small></span></button>
                         <button data-tool="short"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="7" rx="1"/><rect x="4" y="11" width="16" height="9" rx="1"/></svg><span><b>Short</b><small>Risk to reward for a sell</small></span></button>
@@ -61,11 +65,12 @@
                 </div>
                 <button class="tool" data-tool="alert" title="Alert: tap the chart at a price"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M12 2v1M19 4l-1 1"/></svg><span>Alert</span></button>
                 <button class="tool mag" id="magnet" aria-label="Magnet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v8a6 6 0 0 0 12 0V3"/><path d="M6 7h4M14 7h4M10 3v8a2 2 0 0 0 4 0V3"/></svg><span>Magnet</span></button>
+                <button class="tool" id="ctype-btn" title="Line chart" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l5-6 4 3 4-7 5 5"/></svg><span>Line</span></button>
                 <button class="tool" id="cross-btn" title="Crosshair"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v6M12 15v6M3 12h6M15 12h6"/></svg><span>Cross</span></button>
                 <div class="draw-wrap eye-wrap">
                     <button class="tool" id="eye-btn" aria-expanded="false" aria-controls="eye-menu" title="Show or hide your drawings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span>Show</span></button>
                     <div class="drawer eye-menu" id="eye-menu" hidden>
-                        <button data-hide="lines"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/></svg><span><b>Lines</b><small>Lines and horizontal lines</small></span><em>Shown</em></button>
+                        <button data-hide="lines"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/></svg><span><b>Lines</b><small>Lines, horizontal, vertical and trend lines</small></span><em>Shown</em></button>
                         <button data-hide="fifty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 19h16"/><path d="M4 12h16" stroke-width="2.6"/></svg><span><b>50% tools</b><small>Your 50% measurements</small></span><em>Shown</em></button>
                         <button data-hide="rr"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="9" rx="1"/><rect x="4" y="13" width="16" height="7" rx="1"/></svg><span><b>Risk:reward</b><small>Long and short boxes</small></span><em>Shown</em></button>
                         <button data-hide="alerts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/></svg><span><b>Alert lines</b><small>They still ring when hidden</small></span><em>Shown</em></button>
@@ -112,10 +117,11 @@
         </section>
         <section id="p-trades" class="side-p" hidden>
             <div class="note-box" id="nm-status">Looking for the MT5 bridge…</div>
+            <div id="nm-live"></div>
             <details class="su-set" id="nm-set"><summary>Trade settings <small>risk, protective stop, trades an hour</small></summary><form id="nm-form" class="set-form" autocomplete="off"></form></details>
             <div class="seg small" id="tr-seg"><button data-tr="open" class="on">Active</button><button data-tr="closed">Closed</button></div>
             <div id="tr-list" class="list"></div>
-            <p class="muted small-t">Chart trades go to MT5 demo through the bridge only when you press Approve. To trade: draw a Long or Short box, then press Trade. The Scanner's trades (paper and MT5 demo) show here too.</p>
+            <p class="muted small-t">Chart trades go to MT5 through the bridge only when you press Approve: on demo, or on your real account once you turn Live on above. To trade: draw a Long or Short box, then press Trade. The Scanner's trades (paper and MT5 demo) show here too.</p>
         </section>
     </aside>
 </div>
@@ -130,7 +136,7 @@
 
 <script>
 (function () {
-    var BUILD = '1.12.0';
+    var BUILD = '1.16.0';
     var paths = ['deriv-api.js', '../deriv-api.js'], i = 0;
     function next() {
         if (i >= paths.length) { document.getElementById('conn-t').textContent = 'Could not load deriv-api.js'; return; }

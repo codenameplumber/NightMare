@@ -31,7 +31,7 @@
         { sym: 'R_100', name: 'V100', full: 'Volatility 100 Index', dp: 2 },
     ];
     const MK = new Map(MARKETS.map((m) => [m.sym, m]));
-    const TF_NAME = { 60: '1m', 120: '2m', 180: '3m', 300: '5m', 900: '15m', 1800: '30m', 3600: '1h' };
+    const TF_NAME = { 30: '30s', 60: '1m', 120: '2m', 180: '3m', 300: '5m', 900: '15m', 1800: '30m', 3600: '1h' };
     const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const ALERT_KEY = 'price_alerts_v1';
 
@@ -44,10 +44,11 @@
     const hhmm = (t) => new Date(t * 1000).toISOString().slice(11, 16);
     const dayHHMM = (t) => { const d = new Date(t * 1000); return `${d.getUTCDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()]} ${hhmm(t)}`; };
     const nowSec = () => Math.floor(Date.now() / 1000);
+    const barTime = (t) => (tf < 60 ? `${dayHHMM(t)}:${new Date(t * 1000).toISOString().slice(17, 19)}` : dayHHMM(t));   // 30 s candles show the seconds
 
     // ---------------------------------------------------------------- state
     let sym = MK.has(store.get('oo_sym', '')) ? store.get('oo_sym') : '1HZ75V';
-    let tf = [60, 120, 180, 300, 900, 1800, 3600].includes(store.get('oo_tf', 60)) ? store.get('oo_tf', 60) : 60;
+    let tf = [30, 60, 120, 180, 300, 900, 1800, 3600].includes(store.get('oo_tf', 60)) ? store.get('oo_tf', 60) : 60;
     let bars = [];                       // { t, o, h, l, c } on the chosen timeframe, oldest first
     let macd = null;                     // { main: [], sig: [] }
     let view = null;                     // { right, n } in bar-index units (right may run past the last bar)
@@ -60,9 +61,13 @@
     let hide = store.get('oo_hide', {});   // which drawings are hidden: lines, fifty, rr, alerts
     let crossOn = store.get('oo_cross', false), cross = null;   // the crosshair: on with the button (phone), or by holding a finger down
     let fibDraft = null;                  // the 50% tool being drawn: { a: { t, price }, b: { t, price } }
+    let trendDraft = null;                // the trend line being drawn: { a: { t, price }, b: { t, price } }
+    let measure = null;                   // the measure: { sym, a, b, done }. Not saved: a tap on the chart clears it
+    const MEASURE_UP = '#2962ff', MEASURE_DN = '#f23645';
     // the price scale: 1 = fit the candles on screen (auto). Drag the prices on the right down to squeeze the chart (bigger),
     // up to stretch it (smaller); once it is not auto you can drag the chart up and down too (yShift). Auto puts it back.
     let yk = store.get('oo_yk', 1), yShift = 0;
+    let ctype = store.get('oo_ctype', 'candles') === 'line' ? 'line' : 'candles';   // candles, or a line through the closes
     let panes = store.get('oo_panes', { l: true, r: true });          // PC: market list (l) and side panel (r) shown
     if (!panes || typeof panes !== 'object') panes = { l: true, r: true };
     if (!(yk >= 0.05 && yk <= 20)) yk = 1;
@@ -87,7 +92,7 @@
             setConn('bad', 'Offline'); setTimeout(connect, Math.min(15000, 2000 * ++retry)); return;
         }
         retry = 0;
-        setConn('live', 'Live');
+        setConn('live', 'Online');      // prices from Deriv are coming in ('LIVE' is kept for real-money trading)
         sock.onClose = () => { setConn('bad', 'Reconnecting'); chartStop = null; quoteStops = []; setTimeout(connect, 2000); };
         subscribeQuotes();
         if (setup) setup.attach(sock);
@@ -125,12 +130,53 @@
     const nowS = () => Date.now() / 1000 + clockOff;
     const toBars = (cs) => (cs || []).map((c) => ({ t: +c.epoch, o: +c.open, h: +c.high, l: +c.low, c: +c.close })).filter((b) => [b.t, b.o, b.h, b.l, b.c].every(Number.isFinite));
     const fetchRange = async (s, g, a, z) => toBars((await sock.send({ ticks_history: s, style: 'candles', granularity: g, start: Math.floor(a), end: String(Math.floor(z)), count: 1000 })).candles);
+    // 30 s candles: Deriv serves no 30 s candles, so they are built here from the ticks. Every price in a 30 seconds makes
+    // one candle: open = its first price, high, low, close = its last. History comes 2000 ticks a page (about 33 minutes on
+    // a (1s) market, 66 on the others); on the live chart every tick goes into the candle forming.
+    const TICK_TF = 30, TICK_PAGE = 2000;
+    const tickSec = (s) => (s.startsWith('1HZ') ? 1 : 2);
+    const pagesFor = (s, sec) => Math.min(8, Math.ceil(sec / (TICK_PAGE * tickSec(s))) + 1);
+    /** One price into a candle list. A new candle starts when its 30 s begin; a 30 s with no price at all (the feed was
+     *  away) is filled flat, so there is one candle per 30 s. Returns how many candles it added (-1: older than the list). */
+    function addTick(list, t, p, g) {
+        const b0 = t - (t % g), last = list[list.length - 1];
+        if (last && b0 === last.t) { if (p > last.h) last.h = p; if (p < last.l) last.l = p; last.c = p; return 0; }
+        if (last && b0 < last.t) return -1;
+        let n = 0;
+        if (last) for (let k = last.t + g; k < b0; k += g) { list.push({ t: k, o: last.c, h: last.c, l: last.c, c: last.c }); n++; }
+        list.push({ t: b0, o: p, h: p, l: p, c: p });
+        return n + 1;
+    }
+    /** The ticks before z, back to a little before a (at most `pages` pages), as 30 s candles. The oldest candle is dropped:
+     *  it may have begun before the first tick fetched. */
+    async function fetchTickBars(s, g, a, z, pages) {
+        let end = Math.floor(z), T = [], P = [];
+        for (let k = 0; k < pages; k++) {
+            // a start is needed: without one Deriv only looks back 24 h and, for an older end, sends today's ticks instead
+            const h = (await sock.send({ ticks_history: s, style: 'ticks', start: end - 2 * TICK_PAGE * tickSec(s), end: String(end), count: TICK_PAGE })).history || {};
+            const t = h.times || [], p = h.prices || [];
+            if (!t.length) break;
+            T = t.concat(T); P = p.concat(P); end = +t[0] - 1;
+            if (+t[0] < a) break;
+        }
+        const out = [];
+        for (let i = 0; i < T.length; i++) { const t = +T[i], p = +P[i]; if (Number.isFinite(t) && Number.isFinite(p)) addTick(out, t, p, g); }
+        out.shift();
+        return out;
+    }
+    /** Two candle lists end to end, with any missing 30 s between them filled flat (the chart needs one candle per step). */
+    function joinTickBars(a, b, g) {
+        if (!a.length || !b.length) return a.concat(b);
+        const out = a.slice(), last = out[out.length - 1];
+        for (let k = last.t + g; k < b[0].t; k += g) out.push({ t: k, o: last.c, h: last.c, l: last.c, c: last.c });
+        return out.concat(b);
+    }
     /** The time span on screen now (to keep your place when the timeframe changes, or after a reconnect). */
     const keepOf = () => (view && bars.length ? { tL: bars[0].t + (view.right - view.n) * tf, tR: bars[0].t + view.right * tf } : null);
 
     /** opts: { fit } shows the current 4h block; { keep: { tL, tR } } shows that time span; { at } shows the day starting there. */
     async function loadChart(opts = {}) {
-        const seq = ++loadSeq, s = sym, g = tf;
+        const seq = ++loadSeq, s = sym, g = tf, tick = g === TICK_TF;
         if (chartStop) { try { chartStop(); } catch { /* closed */ } chartStop = null; }
         el('loading').hidden = false; el('loading').textContent = 'Loading the chart…';
         if (!sock || !sock.isOpen) return;
@@ -140,7 +186,11 @@
             const center = opts.keep ? (opts.keep.tL + opts.keep.tR) / 2 : Number.isFinite(opts.at) ? opts.at + span / 2 : NaN;
             const right = opts.keep ? opts.keep.tR : Number.isFinite(opts.at) ? opts.at + span : NaN;
             const latest = !Number.isFinite(center) || right >= now - 300 * g;
-            const list = latest
+            const need = opts.keep ? Math.min(4 * H1, Math.max(2 * H1, now - opts.keep.tL + 1800)) : 2 * H1;   // 30 s: how far back to load
+            const list = tick
+                ? (latest ? await fetchTickBars(s, g, now - need, now, pagesFor(s, need))
+                    : await fetchTickBars(s, g, center - 120 * g, Math.min(now, center + 120 * g), pagesFor(s, 240 * g)))
+                : latest
                 ? toBars((await sock.send({ ticks_history: s, style: 'candles', granularity: g, count: 1000, end: 'latest' })).candles)
                 : await fetchRange(s, g, center - 500 * g, Math.min(now, center + 500 * g));
             if (seq !== loadSeq) return;
@@ -154,6 +204,23 @@
             }
             else if (opts.fit || !view) { view = null; fit4h(); }
             el('loading').hidden = true; dirty = true;
+            if (tick) {                                    // 30 s: every tick goes into the candle forming
+                let lastT = 0;
+                chartStop = sock.subscribe({ ticks: s }, (msg) => {
+                    if (seq !== loadSeq || !msg || !msg.tick) return;
+                    const t = +msg.tick.epoch, p = +msg.tick.quote;
+                    if (!Number.isFinite(t) || !Number.isFinite(p) || t <= lastT) return;
+                    lastT = t; clockOff = t - Date.now() / 1000; dirty = true;
+                    if (!liveMode) return;
+                    const last = bars[bars.length - 1];
+                    if (last && t - (t % g) > last.t + g) { loadNewer(); return; }   // missed some (a reconnect): fill them first
+                    const atRight = view && view.right >= bars.length - 0.5, n = addTick(bars, t, p, g);
+                    if (n < 0) return;
+                    if (n > 0 && atRight) view.right += n;
+                    computeMacd();
+                });
+                return;
+            }
             chartStop = sock.subscribe({ ticks_history: s, style: 'candles', granularity: g, count: 1, end: 'latest' }, (msg) => {
                 if (seq !== loadSeq || !msg || !msg.ohlc) return;
                 const o = msg.ohlc, t = +o.open_time, b = { t, o: +o.open, h: +o.high, l: +o.low, c: +o.close };
@@ -177,10 +244,14 @@
         loadingMore = true;
         const seq = loadSeq, s = sym, g = tf, first = bars[0].t;
         try {
-            const add = (await fetchRange(s, g, first - 1000 * g, first - 1)).filter((b) => b.t < first);
+            const tick = g === TICK_TF;
+            const add = tick ? (await fetchTickBars(s, g, first - 240 * g, first - 1, pagesFor(s, 240 * g))).filter((b) => b.t < first)
+                : (await fetchRange(s, g, first - 1000 * g, first - 1)).filter((b) => b.t < first);
             if (seq !== loadSeq) return;
             if (!add.length) { noOlder = true; return; }
-            bars = add.concat(bars); if (view) view.right += add.length; computeMacd(); dirty = true;
+            const n0 = bars.length;
+            bars = tick ? joinTickBars(add, bars, g) : add.concat(bars);
+            if (view) view.right += bars.length - n0; computeMacd(); dirty = true;
         } catch { /* try again on the next scroll */ } finally { loadingMore = false; }
     }
     async function loadNewer() {
@@ -188,9 +259,11 @@
         loadingMore = true;
         const seq = loadSeq, s = sym, g = tf, last = bars[bars.length - 1].t, now = nowS();
         try {
-            const add = (await fetchRange(s, g, last + 1, Math.min(now, last + 1000 * g))).filter((b) => b.t > last);
+            const tick = g === TICK_TF;
+            const add = tick ? (await fetchTickBars(s, g, last - g, Math.min(now, last + 240 * g), pagesFor(s, 240 * g))).filter((b) => b.t >= last)
+                : (await fetchRange(s, g, last + 1, Math.min(now, last + 1000 * g))).filter((b) => b.t > last);
             if (seq !== loadSeq) return;
-            if (add.length) { bars = bars.concat(add); computeMacd(); }
+            if (add.length) { bars = tick ? joinTickBars(bars.filter((b) => b.t < last), add, g) : bars.concat(add); computeMacd(); }
             if (bars[bars.length - 1].t >= nowS() - 2 * g) liveMode = true;
             dirty = true;
         } catch { /* try again */ } finally { loadingMore = false; }
@@ -274,7 +347,8 @@
     function fit4h() {
         if (!bars.length) return;
         const last = bars[bars.length - 1];
-        const tc = view ? Math.max(bars[0].t, Math.min(last.t, tOfIdx(view.right - view.n / 2))) : last.t, b0 = tc - (tc % H4), b1 = b0 + H4;
+        const span = tf === TICK_TF ? H1 : H4;              // 30 s: the current hour (a 4h block is 480 of them)
+        const tc = view ? Math.max(bars[0].t, Math.min(last.t, tOfIdx(view.right - view.n / 2))) : last.t, b0 = tc - (tc % span), b1 = b0 + span;
         const i0 = idxOfT(b0), i1 = idxOfT(b1);
         const pad = Math.max(2, (i1 - i0) * 0.06);
         view = { right: i1 + pad, n: (i1 - i0) + pad * 2 };
@@ -324,7 +398,8 @@
         const IX = (x) => left + (x - L) / bw;
         const i0 = Math.max(0, Math.floor(left) - 1), i1 = Math.min(bars.length - 1, Math.ceil(view.right) + 1);
         let hi = -Infinity, lo = Infinity;
-        for (let i = i0; i <= i1; i++) { if (bars[i].h > hi) hi = bars[i].h; if (bars[i].l < lo) lo = bars[i].l; }
+        if (ctype === 'line') for (let i = i0; i <= i1; i++) { if (bars[i].c > hi) hi = bars[i].c; if (bars[i].c < lo) lo = bars[i].c; }
+        else for (let i = i0; i <= i1; i++) { if (bars[i].h > hi) hi = bars[i].h; if (bars[i].l < lo) lo = bars[i].l; }
         if (!Number.isFinite(hi)) { const last = bars[bars.length - 1]; hi = last.h; lo = last.l; }
         const pad = (hi - lo) * 0.1 || Math.abs(hi) * 0.001 || 1; hi += pad; lo -= pad;
         if (!yAuto()) { const c = (hi + lo) / 2, h = ((hi - lo) / 2) * yk, s = yShift * h * 2; hi = c + h + s; lo = c - h + s; }   // your price scale
@@ -386,9 +461,16 @@
             cx.fillStyle = '#fff'; cx.fillText(lab, x + 8, T + 4.5);
         }
 
-        // candles
+        // candles, or the line chart: one line through the closes
         const body = Math.max(1, Math.min(14, bw * 0.68));
-        for (let i = i0; i <= i1; i++) {
+        if (ctype === 'line') {
+            cx.strokeStyle = col.ac; cx.lineWidth = phone ? 1.8 : 1.6; cx.lineJoin = 'round'; cx.beginPath();
+            for (let i = i0; i <= i1; i++) { const x = X(i + 0.5), y = Y(bars[i].c); if (i === i0) cx.moveTo(x, y); else cx.lineTo(x, y); }
+            cx.stroke(); cx.lineJoin = 'miter';
+            const lb = bars.length - 1;
+            if (lb >= i0 && lb <= i1) { cx.fillStyle = col.ac; cx.beginPath(); cx.arc(X(lb + 0.5), Y(bars[lb].c), 3, 0, Math.PI * 2); cx.fill(); }
+        }
+        for (let i = i0; ctype !== 'line' && i <= i1; i++) {
             const b = bars[i], x = X(i + 0.5), up = b.c >= b.o;
             cx.strokeStyle = cx.fillStyle = up ? col.up : col.dn;
             cx.lineWidth = 1;
@@ -402,9 +484,11 @@
 
         // your lines: from the candle you dropped them on, to the right edge
         for (const ln of hide.lines ? [] : lines[sym] || []) {
+            const on = sel && sel.kind === 'line' && sel.id === ln.id;
+            if (ln.kind === 'vline') { drawVline(ln, on, phone); continue; }
+            if (ln.kind === 'trend') { drawTrend(ln, on, false); continue; }
             const isH = ln.kind === 'hline', y = Math.round(Y(ln.price)) + 0.5, xa = isH ? L : Math.max(L, X(idxOfT(ln.t) + 0.5));
             if (y < T || y > B || xa >= R) continue;
-            const on = sel && sel.kind === 'line' && sel.id === ln.id;
             cx.strokeStyle = col.line; cx.lineWidth = on ? 2.4 : 1.6; cx.beginPath(); cx.moveTo(xa, y); cx.lineTo(R, y); cx.stroke();
             if (isH) continue;
             cx.fillStyle = on ? col.line : col.bg; cx.strokeStyle = col.line; cx.lineWidth = 1.6;
@@ -413,6 +497,8 @@
 
         // the 50% tools, and the one being drawn
         if (!hide.fifty) for (const f of fibs[sym] || []) drawFib(f, sel && sel.kind === 'fib' && sel.id === f.id, false);
+        if (measure && measure.sym === sym) drawMeasure(measure, phone);
+        if (trendDraft && tool === 'trend') drawTrend({ t1: trendDraft.a.t, p1: trendDraft.a.price, t2: trendDraft.b.t, p2: trendDraft.b.price }, true, true);
         if (fibDraft && tool === 'fifty') drawFib({ t1: fibDraft.a.t, p1: fibDraft.a.price, t2: fibDraft.b.t, p2: fibDraft.b.price, tR: Math.max(fibDraft.a.t, fibDraft.b.t) + 10 * tf }, true, true);
 
         // your open MT5 trades on this market, in their hour box; and the stop and target of a Buy / Sell being set up
@@ -470,7 +556,8 @@
         // time axis
         cx.fillStyle = col.bg; cx.fillRect(0, MB, W, TB);
         cx.fillStyle = col.mut; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.font = `${phone ? 10.5 : 11}px "Segoe UI", system-ui, sans-serif`;
-        const every = bw * (H1 / tf) < 46 ? (bw * (H4 / tf) < 46 ? 86400 : H4) : H1;
+        const every = tf < 60 ? [300, 900, 1800, H1, H4, 86400].find((st) => bw * (st / tf) >= 56) || 86400
+            : bw * (H1 / tf) < 46 ? (bw * (H4 / tf) < 46 ? 86400 : H4) : H1;
         for (let t = tL - (tL % every); t <= tR + every; t += every) {
             const x = X(idxOfT(t));
             if (x <= L + 16 || x >= R - 16) continue;
@@ -497,16 +584,16 @@
                     cx.fillStyle = col.bg; cx.textAlign = 'left'; cx.textBaseline = 'middle'; cx.fillText(t, Math.max(L + 2, R - w - 4) + 6, ty + 0.5);
                 }
             }
-            if ((tool === 'line' || tool === 'hline' || tool === 'fifty') && y < B) { const sn = snapAt(x, y, 8); if (sn.snapped) { cx.strokeStyle = col.line; cx.lineWidth = 2; cx.beginPath(); cx.arc(X(idxOfT(sn.t) + 0.5), Y(sn.price), 6, 0, Math.PI * 2); cx.stroke(); } }
+            if ((tool === 'line' || tool === 'hline' || tool === 'fifty' || tool === 'trend' || tool === 'measure') && y < B) { const sn = snapAt(x, y, 8); if (sn.snapped) { cx.strokeStyle = col.line; cx.lineWidth = 2; cx.beginPath(); cx.arc(X(idxOfT(sn.t) + 0.5), Y(sn.price), 6, 0, Math.PI * 2); cx.stroke(); } }
             cx.font = `${phone ? 10.5 : 11}px "Segoe UI", system-ui, sans-serif`;
-            const lab = dayHHMM(tOfIdx(Math.floor(IX(x)))), w = cx.measureText(lab).width + 12, lx = Math.max(w / 2, Math.min(R - w / 2, x));
+            const lab = barTime(tOfIdx(Math.floor(IX(x)))), w = cx.measureText(lab).width + 12, lx = Math.max(w / 2, Math.min(R - w / 2, x));
             cx.fillStyle = col.tx; roundRect(lx - w / 2, MB + 2, w, TB - 4, 4); cx.fill(); cx.fillStyle = col.bg; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(lab, lx, MB + TB / 2);
         }
         // the candle under the crosshair (or the newest): its time, open, high, low, close
         {
             const ri = ch && ch.x < R ? Math.max(0, Math.min(bars.length - 1, Math.floor(IX(ch.x)))) : bars.length - 1, c = bars[ri];
             if (c) {
-                const parts = [[`${dayHHMM(c.t)}`, col.mut], [`O ${fp(c.o)}`, null], [`H ${fp(c.h)}`, null], [`L ${fp(c.l)}`, null], [`C ${fp(c.c)}`, null]];
+                const parts = [[`${barTime(c.t)}`, col.mut], [`O ${fp(c.o)}`, null], [`H ${fp(c.h)}`, null], [`L ${fp(c.l)}`, null], [`C ${fp(c.c)}`, null]];
                 cx.font = `600 ${phone ? 10.5 : 11.5}px ui-monospace, Consolas, monospace`; cx.textAlign = 'left'; cx.textBaseline = 'middle';
                 let x = L + 6; const cc = c.c >= c.o ? col.up : col.dn;
                 for (const [t, k] of parts) { cx.fillStyle = k || cc; cx.fillText(t, x, 13); x += cx.measureText(t).width + (phone ? 7 : 10); }
@@ -542,6 +629,77 @@
 
     /** The 50% tool: point A to point B (a candle's high to a candle's low, or the other way), with 0%, 50% and 100% carried
      *  to the right edge you drag, and the reading of the price now against the 50%. */
+    /** A vertical line: straight up and down at a candle, through the MACD too, with its time at the bottom. */
+    function drawVline(ln, on, phone) {
+        const { X, L, R, T, B, MB } = G, x = Math.round(X(idxOfT(ln.t) + 0.5)) + 0.5;
+        if (x < L || x > R) return;
+        cx.strokeStyle = col.line; cx.lineWidth = on ? 2.2 : 1.4; cx.setLineDash([]);
+        cx.beginPath(); cx.moveTo(x, T); cx.lineTo(x, MB); cx.stroke();
+        const lab = tf < 60 ? barTime(ln.t).slice(-8) : hhmm(ln.t);
+        cx.font = `600 ${phone ? 10 : 10.5}px "Segoe UI", system-ui, sans-serif`; cx.textAlign = 'left'; cx.textBaseline = 'middle';
+        const w = cx.measureText(lab).width + 10, lx = x + 3 + w > R ? x - 3 - w : x + 3;
+        cx.fillStyle = col.line; roundRect(lx, B - 22, w, 16, 4); cx.fill();
+        cx.fillStyle = '#fff'; cx.fillText(lab, lx + 5, B - 14);
+    }
+    /** A trend line's two ends on screen (left one first) and, when it runs on, where it leaves the chart. */
+    function trendGeo(ln) {
+        let ia = idxOfT(ln.t1) + 0.5, ib = idxOfT(ln.t2) + 0.5, pa = ln.p1, pb = ln.p2;
+        if (ia > ib) { [ia, ib] = [ib, ia]; [pa, pb] = [pb, pa]; }
+        const at = (i) => (ib > ia ? pa + ((pb - pa) * (i - ia)) / (ib - ia) : pb);   // the line's price at a candle
+        const ie = ln.ext && ib > ia ? Math.max(ib, G.IX(G.R)) : ib;
+        return { ia, ib, at, xa: G.X(ia), ya: G.Y(pa), xe: G.X(ie), ye: G.Y(at(ie)),
+            hA: { x: G.X(idxOfT(ln.t1) + 0.5), y: G.Y(ln.p1) }, hB: { x: G.X(idxOfT(ln.t2) + 0.5), y: G.Y(ln.p2) } };
+    }
+    /** A trend line: from one point to the other (or on to the right edge when it runs on), with a dot at each end. */
+    function drawTrend(ln, on, draft) {
+        const g = trendGeo(ln);
+        cx.save(); cx.beginPath(); cx.rect(G.L, G.T, G.R - G.L, G.B - G.T); cx.clip();
+        cx.strokeStyle = col.line; cx.lineWidth = on ? 2.4 : 1.8; cx.setLineDash(draft ? [6, 4] : []);
+        cx.beginPath(); cx.moveTo(g.xa, g.ya); cx.lineTo(g.xe, g.ye); cx.stroke(); cx.setLineDash([]);
+        for (const h of [g.hA, g.hB]) { cx.fillStyle = on || draft ? col.line : col.bg; cx.strokeStyle = col.line; cx.lineWidth = 1.6; cx.beginPath(); cx.arc(h.x, h.y, on ? 5 : 3.5, 0, Math.PI * 2); cx.fill(); cx.stroke(); }
+        cx.restore();
+    }
+    /** How long a stretch of time is: 45s, 12m, 2m 30s, 1h 05m, 2d 3h. */
+    function spanTxt(s) {
+        if (s < 60) return `${s}s`;
+        if (s < 3600) return s % 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s / 60}m`;
+        if (s < 86400) { const m = Math.floor((s % 3600) / 60); return `${Math.floor(s / 3600)}h${m ? ` ${String(m).padStart(2, '0')}m` : ''}`; }
+        const h = Math.floor((s % 86400) / 3600); return `${Math.floor(s / 86400)}d${h ? ` ${h}h` : ''}`;
+    }
+    /** The measure, like TradingView's: a shaded box from one point to the other, arrows across it, and how far it went. */
+    function drawMeasure(ms, phone) {
+        const { X, Y, L, R, T, B } = G;
+        const xa = X(idxOfT(ms.a.t) + 0.5), xb = X(idxOfT(ms.b.t) + 0.5), ya = Y(ms.a.price), yb = Y(ms.b.price);
+        const d = ms.b.price - ms.a.price, up = d >= 0, c = up ? MEASURE_UP : MEASURE_DN, xm = (xa + xb) / 2, ym = (ya + yb) / 2;
+        const arrow = (x1, y1, x2, y2) => {
+            cx.beginPath(); cx.moveTo(x1, y1); cx.lineTo(x2, y2); cx.stroke();
+            const len = Math.hypot(x2 - x1, y2 - y1); if (len < 12) return;
+            const ux = (x2 - x1) / len, uy = (y2 - y1) / len;
+            cx.beginPath(); cx.moveTo(x2 - ux * 7 - uy * 4, y2 - uy * 7 + ux * 4); cx.lineTo(x2, y2); cx.lineTo(x2 - ux * 7 + uy * 4, y2 - uy * 7 - ux * 4); cx.stroke();
+        };
+        cx.save(); cx.beginPath(); cx.rect(L, T, R - L, B - T); cx.clip();
+        cx.globalAlpha = 0.15; cx.fillStyle = c; cx.fillRect(Math.min(xa, xb), Math.min(ya, yb), Math.abs(xb - xa), Math.abs(yb - ya)); cx.globalAlpha = 1;
+        cx.strokeStyle = c; cx.lineWidth = 1.4; cx.setLineDash([]);
+        arrow(xm, ya, xm, yb); arrow(xa, ym, xb, ym);
+        cx.restore();
+        const bars = Math.round(idxOfT(ms.b.t) - idxOfT(ms.a.t)), secs = ms.b.t - ms.a.t, n = Math.abs(bars), sg = up ? '+' : '−';
+        const l1 = `${sg}${fp(Math.abs(d))} points (${sg}${(Math.abs(d / ms.a.price) * 100).toFixed(2)}%)`;
+        const l2 = `${n} candle${n === 1 ? '' : 's'}, ${spanTxt(Math.abs(secs))}${secs < 0 ? ' back' : ''}`;
+        cx.font = `600 ${phone ? 11 : 12}px "Segoe UI", system-ui, sans-serif`; cx.textAlign = 'center'; cx.textBaseline = 'middle';
+        const w = Math.max(cx.measureText(l1).width, cx.measureText(l2).width) + 18, h = 38;
+        const lx = Math.max(L + 2, Math.min(R - w - 2, xm - w / 2));
+        const top = T + 36;                         // under the Sell / Buy buttons
+        const above = Math.min(ya, yb) - h - 8 >= top, below = Math.max(ya, yb) + 8 + h <= B - 2;
+        let ly = (up ? above || !below : !below && above) ? Math.min(ya, yb) - h - 8 : Math.max(ya, yb) + 8;   // up: over the box, down: under it, unless there's no room
+        ly = Math.max(top, Math.min(B - h - 2, ly));
+        cx.fillStyle = c; roundRect(lx, ly, w, h, 6); cx.fill();
+        cx.fillStyle = '#fff'; cx.fillText(l1, lx + w / 2, ly + 12); cx.fillText(l2, lx + w / 2, ly + 27);
+    }
+    const segDist = (px, py, x1, y1, x2, y2) => {
+        const dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy, k = l2 ? Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / l2)) : 0;
+        return Math.hypot(px - (x1 + k * dx), py - (y1 + k * dy));
+    };
+
     function drawFib(f, on, draft) {
         const { X, Y, L, R } = G;
         const i1 = idxOfT(f.t1) + 0.5, i2 = idxOfT(f.t2) + 0.5;
@@ -736,7 +894,7 @@
         let best = null;
         for (let k = Math.max(0, ic - 1); k <= Math.min(bars.length - 1, ic + 1); k++) {
             const b = bars[k];
-            for (const p of [b.h, b.l, b.o, b.c]) { const d = Math.abs(G.Y(p) - y) + (k === ic ? 0 : 6); if (!best || d < best.d) best = { d, p, t: b.t }; }
+            for (const p of ctype === 'line' ? [b.c] : [b.h, b.l, b.o, b.c]) { const d = Math.abs(G.Y(p) - y) + (k === ic ? 0 : 6); if (!best || d < best.d) best = { d, p, t: b.t }; }
         }
         const reach = Math.max(14, slop * 2.2);
         return best && best.d <= reach ? { t: best.t, price: best.p, snapped: true } : { t, price: raw, snapped: false };
@@ -774,6 +932,17 @@
             if (x >= xa - slop && x <= xr + slop && [y1, y2, ym].some((yy) => Math.abs(y - yy) <= slop)) return { kind: 'fib', id: f.id, part: 'move' };
         }
         for (const ln of hide.lines ? [] : (lines[sym] || []).slice().reverse()) {
+            if (ln.kind === 'vline') {
+                if (Math.abs(x - G.X(idxOfT(ln.t) + 0.5)) <= slop && y >= G.T && y <= G.MB) return { kind: 'line', id: ln.id, part: 'move' };
+                continue;
+            }
+            if (ln.kind === 'trend') {
+                const g = trendGeo(ln);
+                if (Math.hypot(x - g.hA.x, y - g.hA.y) <= slop * 1.5) return { kind: 'line', id: ln.id, part: 'a' };
+                if (Math.hypot(x - g.hB.x, y - g.hB.y) <= slop * 1.5) return { kind: 'line', id: ln.id, part: 'b' };
+                if (segDist(x, y, g.xa, g.ya, g.xe, g.ye) <= slop) return { kind: 'line', id: ln.id, part: 'move' };
+                continue;
+            }
             const isH = ln.kind === 'hline', xa = isH ? G.L : G.X(idxOfT(ln.t) + 0.5), y0 = G.Y(ln.price);
             if (Math.abs(y - y0) > slop || x < xa - slop || x > G.R) continue;
             return { kind: 'line', id: ln.id, part: !isH && Math.abs(x - xa) <= slop * 1.6 ? 'start' : 'move' };
@@ -799,6 +968,17 @@
         const ab = G.autoBtn;
         if (ab && p.x >= ab.x && p.x <= ab.x + ab.w && p.y >= ab.y && p.y <= ab.y + ab.h) { resetY(); return; }
         if (p.x > G.R && p.y < G.B) { drag = { kind: 'yscale', x0: p.x, y0: p.y, k0: yk, moved: false }; return; }
+        if (e.shiftKey && e.pointerType === 'mouse' && !tool) setTool('measure');   // Shift + click measures, like TradingView
+        if (tool === 'measure') {
+            const first = !measure || measure.done || measure.sym !== sym, a = first ? snapAt(p.x, p.y, touchSlop(e)) : measure.a;
+            if (first) measure = { sym, a, b: a, done: false };
+            drag = { kind: 'measure-new', x0: p.x, y0: p.y, moved: false, first }; dirty = true; return;
+        }
+        if (tool === 'trend') {
+            const first = !trendDraft, a = first ? snapAt(p.x, p.y, touchSlop(e)) : trendDraft.a;
+            if (first) trendDraft = { a, b: a };
+            drag = { kind: 'trend-new', x0: p.x, y0: p.y, moved: false, first }; dirty = true; return;
+        }
         if (tool === 'fifty') {
             const first = !fibDraft, a = first ? snapAt(p.x, p.y, touchSlop(e)) : fibDraft.a;
             if (first) fibDraft = { a, b: a };
@@ -828,6 +1008,8 @@
         if (e.pointerType === 'mouse') {
             hover = p; dirty = true;
             if (tool === 'fifty' && fibDraft && !drag && G) fibDraft.b = snapAt(p.x, p.y, 8);
+            if (tool === 'trend' && trendDraft && !drag && G) trendDraft.b = snapAt(p.x, p.y, 8);
+            if (tool === 'measure' && measure && !measure.done && !drag && G) measure.b = snapAt(p.x, p.y, 8);
             if (G && !drag) {
                 const ab = G.autoBtn, onAuto = ab && p.x >= ab.x && p.x <= ab.x + ab.w && p.y >= ab.y && p.y <= ab.y + ab.h;
                 cv.style.cursor = onAuto ? 'pointer' : p.y > G.MB && p.x < G.R ? 'ew-resize' : p.x > G.R && p.y < G.B ? 'ns-resize' : tool ? 'crosshair' : 'default';
@@ -852,6 +1034,8 @@
         }
         if (drag.kind === 'edit' && drag.moved) { applyEdit(drag, p); dirty = true; }
         if (drag.kind === 'fib-new' && drag.moved && fibDraft) { fibDraft.b = snapAt(p.x, p.y, touchSlop(e)); dirty = true; }
+        if (drag.kind === 'trend-new' && drag.moved && trendDraft) { trendDraft.b = snapAt(p.x, p.y, touchSlop(e)); dirty = true; }
+        if (drag.kind === 'measure-new' && drag.moved && measure) { measure.b = snapAt(p.x, p.y, touchSlop(e)); dirty = true; }
     });
     const end = (e) => {
         const p = pos(e);
@@ -862,13 +1046,25 @@
         if (drag.kind === 'cross') { if (drag.temp) cross = null; drag = null; dirty = true; return; }
         if (drag.kind === 'tscale') { drag = null; dirty = true; return; }
         if (drag.kind === 'yscale') { store.set('oo_yk', yk); drag = null; dirty = true; return; }
+        if (drag.kind === 'measure-new') {
+            if (measure && (drag.moved || !drag.first)) {
+                measure.b = snapAt(p.x, p.y, lastPointerType === 'touch' ? 14 : 8); measure.done = true; setTool(null);
+                flashHint('Tap the chart anywhere to clear the measure.');
+            } else flashHint('Now tap where the measure ends.', true);
+            drag = null; dirty = true; return;
+        }
+        if (drag.kind === 'trend-new') {
+            if (trendDraft && (drag.moved || !drag.first)) finishTrend(trendDraft.a, snapAt(p.x, p.y, lastPointerType === 'touch' ? 14 : 8));
+            else flashHint('Now tap where the trend line ends.', true);
+            drag = null; dirty = true; return;
+        }
         if (drag.kind === 'fib-new') {
             if (fibDraft && (drag.moved || !drag.first)) finishFib(fibDraft.a, snapAt(p.x, p.y, lastPointerType === 'touch' ? 14 : 8));
             else flashHint('Now tap the other end of the move: the low (or the high).', true);
             drag = null; dirty = true; return;
         }
         if (drag.kind === 'tap' && !drag.moved && tool) placeTool(p);
-        else if (drag.kind === 'pan' && !drag.moved) { sel = null; renderSel(); }
+        else if (drag.kind === 'pan' && !drag.moved) { sel = null; measure = null; renderSel(); }
         else if (drag.kind === 'edit' && drag.moved) {
             if (drag.hit.kind === 'pos') { if (sel && sel.kind === 'pos' && sel.edit && sel.id === drag.hit.id) renderSel(); else commitPos(drag.hit); }   // with SL / TP open, a drag fills the boxes; Adjust sends
             else if (drag.hit.kind === 'quick') tkSoon();
@@ -904,6 +1100,14 @@
         if (d.hit.kind === 'line') {
             const ln = (lines[sym] || []).find((z) => z.id === d.hit.id);
             if (!ln) return;
+            if (ln.kind === 'vline') { ln.t = tOfIdx(Math.floor(G.IX(p.x))); renderSel(); return; }
+            if (ln.kind === 'trend') {
+                const s0 = d.snap, sn2 = snapAt(p.x, p.y, d.slop);
+                if (d.hit.part === 'a') { ln.t1 = sn2.t; ln.p1 = sn2.price; }
+                else if (d.hit.part === 'b') { ln.t2 = sn2.t; ln.p2 = sn2.price; }
+                else { const dp = price - G.P(d.y0), dt = Math.round((p.x - d.x0) / G.bw) * tf; ln.p1 = s0.p1 + dp; ln.p2 = s0.p2 + dp; ln.t1 = s0.t1 + dt; ln.t2 = s0.t2 + dt; }
+                renderSel(); return;
+            }
             const sn = snapAt(p.x, p.y, d.slop);
             if (ln.kind === 'hline') ln.price = sn.price;
             else if (d.hit.part === 'start') { ln.t = sn.t; ln.price = sn.price; }
@@ -947,10 +1151,17 @@
         if (!G) return;
         if (p.x > G.R || p.y > G.B || p.y < G.T) return;
         const price = G.P(p.y), m = MK.get(sym);
+        if (tool === 'vline') {
+            const ln = { id: `ln-${Date.now()}`, kind: 'vline', t: tOfIdx(Math.floor(G.IX(p.x))) };
+            (lines[sym] = lines[sym] || []).push(ln); saveLines(); unhide('lines');
+            sel = { kind: 'line', id: ln.id }; renderSel(); setTool(null);
+            flashHint(`Vertical line at ${barTime(ln.t)}. It runs through the MACD too, so you can read both at that candle. Drag it sideways to move it.`);
+            return;
+        }
         if (tool === 'line' || tool === 'hline') {
             const sn = snapAt(p.x, p.y, lastPointerType === 'touch' ? 14 : 8);
             const ln = { id: `ln-${Date.now()}`, t: sn.t, price: sn.price, ...(tool === 'hline' ? { kind: 'hline' } : {}) };
-            (lines[sym] = lines[sym] || []).push(ln); saveLines();
+            (lines[sym] = lines[sym] || []).push(ln); saveLines(); unhide('lines');
             sel = { kind: 'line', id: ln.id }; renderSel(); setTool(null);
             flashHint(`${ln.kind === 'hline' ? 'Horizontal line' : 'Line'} at ${fp(ln.price)}${sn.snapped ? ' (on the candle)' : ''}. Drag it to move it${ln.kind === 'hline' ? '' : ', or drag its dot to move where it starts'}.`);
             return;
@@ -960,7 +1171,7 @@
             const pr = +price.toFixed(m.dp);
             if (pr === +last.toFixed(m.dp)) { flashHint('That is the price now. Tap above or below it.'); return; }
             const a = { id: `${sym}-${Date.now()}`, sym, name: m.name, price: pr, dir: pr > last ? 1 : -1, dp: m.dp, t: Math.floor(nowS()), hit: null };
-            alerts.push(a); writeAlerts(alerts);
+            alerts.push(a); writeAlerts(alerts); unhide('alerts');
             sel = { kind: 'alert', id: a.id };
             renderAlerts(); renderSel(); setTool(null);
             flashHint(`Alert set: ${m.name} ${a.dir > 0 ? 'rises to' : 'falls to'} ${fp(a.price)}. Tap Alert again for another.`);
@@ -971,17 +1182,24 @@
         const dir = tool === 'long' ? 1 : -1, risk = avg * 2;
         const t0 = tOfIdx(Math.floor(G.IX(p.x)));
         const r = { id: `rr-${Date.now()}`, dir, t0, t1: t0 + Math.max(12, Math.round(view.n * 0.25)) * tf, entry: price, sl: price - dir * risk, tp: price + dir * 2 * risk };
-        (rr[sym] = rr[sym] || []).push(r); saveRR();
+        (rr[sym] = rr[sym] || []).push(r); saveRR(); unhide('rr');
         sel = { kind: 'rr', id: r.id }; renderSel(); setTool(null);
         flashHint('Drag the green line (target), the red line (stop), the middle line (entry) or the right edge.');
     }
     function saveRR() { store.set('oo_rr', rr); }
     function saveLines() { store.set('oo_lines', lines); }
     function saveFibs() { store.set('oo_fib', fibs); }
+    function finishTrend(a, b) {
+        if (!a || !b || a.t === b.t) { flashHint('Pick two different candles: tap where the trend line starts, then where it ends.', true); trendDraft = null; return; }
+        const ln = { id: `ln-${Date.now()}`, kind: 'trend', t1: a.t, p1: a.price, t2: b.t, p2: b.price, ext: false };
+        (lines[sym] = lines[sym] || []).push(ln); saveLines(); unhide('lines');
+        trendDraft = null; sel = { kind: 'line', id: ln.id }; setTool(null); renderSel();
+        flashHint('Trend line drawn. Drag a dot to move that end, or the line to move it all. "Extend right" runs it on past the last candle.');
+    }
     function finishFib(a, b) {
         if (!a || !b || a.price === b.price) { flashHint('The two ends are at the same price. Tap the high and then the low.', true); fibDraft = null; return; }
         const f = { id: `fib-${Date.now()}`, t1: a.t, p1: a.price, t2: b.t, p2: b.price, tR: Math.max(a.t, b.t) + Math.max(10, Math.round(view.n * 0.2)) * tf };
-        (fibs[sym] = fibs[sym] || []).push(f); saveFibs();
+        (fibs[sym] = fibs[sym] || []).push(f); saveFibs(); unhide('fifty');
         fibDraft = null; sel = { kind: 'fib', id: f.id }; setTool(null); renderSel();
         flashHint(`50% at ${fp((f.p1 + f.p2) / 2)}. Drag the right dot to stretch it. A candle forming above the 50% = potential bullish, below = potential bearish.`);
     }
@@ -1019,7 +1237,7 @@
             const p = nmPos(sel.id);
             if (!p && !nm.st && sel.edit) { bar.hidden = true; return; }     // the bridge missed a beat: keep what you typed until it is back
             if (!p) { off(); return; }
-            const head =`${p.dir < 0 ? 'Sell' : 'Buy'} ${p.volume} lots · ${signed(p.profit)}`;
+            const head =`${nm.st && !nm.st.demo ? 'LIVE · ' : ''}${p.dir < 0 ? 'Sell' : 'Buy'} ${p.volume} lots · ${signed(p.profit)}`;
             const px = pxNow(), touched = (e) => (e.soft == null && e.tp == null ? ''     // the chance each line is touched before the hour ends
                 : ` · touched by ${hhmm(hourEndS())}: ${e.soft != null ? `stop ${inTen(touchP(p.dir * (px - e.soft)))}` : ''}${e.soft != null && e.tp != null ? ', ' : ''}${e.tp != null ? `target ${inTen(touchP(p.dir * (e.tp - px)))}` : ''}`);
             if (!sel.edit) {
@@ -1061,8 +1279,17 @@
         } else if (sel.kind === 'line') {
             const ln = (lines[sym] || []).find((z) => z.id === sel.id);
             if (!ln) { off(); return; }
-            build(`line|${ln.id}`, '<span data-t></span><button data-a="alert">Alert here</button><button class="del" data-a="del">Delete</button>');
-            say(`${ln.kind === 'hline' ? 'Horizontal line' : 'Line'} · ${fp(ln.price)}`);
+            if (ln.kind === 'vline') {
+                build(`vline|${ln.id}`, '<span data-t></span><button class="del" data-a="del">Delete</button>');
+                say(`Vertical line · ${barTime(ln.t)}`);
+            } else if (ln.kind === 'trend') {
+                build(`trend|${ln.id}|${ln.ext ? 1 : 0}`, `<span data-t></span><button data-a="ext">${ln.ext ? 'Stop at the end' : 'Extend right'}</button><button class="del" data-a="del">Delete</button>`);
+                const g = G ? trendGeo(ln) : null, il = bars.length - 0.5, now = g && (ln.ext ? il >= g.ia : il >= g.ia && il <= g.ib) && g.ib > g.ia ? g.at(il) : NaN;
+                say(`Trend line · ${fp(Math.min(ln.t1, ln.t2) === ln.t1 ? ln.p1 : ln.p2)} → ${fp(Math.min(ln.t1, ln.t2) === ln.t1 ? ln.p2 : ln.p1)}${Number.isFinite(now) ? ` · at the last candle ${fp(now)}` : ''}`);
+            } else {
+                build(`line|${ln.id}`, '<span data-t></span><button data-a="alert">Alert here</button><button class="del" data-a="del">Delete</button>');
+                say(`${ln.kind === 'hline' ? 'Horizontal line' : 'Line'} · ${fp(ln.price)}`);
+            }
         } else if (sel.kind === 'fib') {
             const f = (fibs[sym] || []).find((z) => z.id === sel.id);
             if (!f) { off(); return; }
@@ -1142,7 +1369,8 @@
             const list = lines[sym] || [], ln = list.find((z) => z.id === sel.id);
             if (!ln) return;
             if (act === 'del') { lines[sym] = list.filter((z) => z !== ln); sel = null; saveLines(); }
-            if (act === 'alert') { addAlert(ln.price); }
+            if (act === 'alert' && Number.isFinite(ln.price)) { addAlert(ln.price); }
+            if (act === 'ext') { ln.ext = !ln.ext; saveLines(); }
         } else if (sel.kind === 'fib') {
             const list = fibs[sym] || [], f = list.find((z) => z.id === sel.id);
             if (!f) return;
@@ -1153,16 +1381,21 @@
     });
 
     // ---------------------------------------------------------------- tools and timeframes
-    const DRAW_NAME = { line: 'Line', hline: 'H-line', fifty: '50%', long: 'Long', short: 'Short' };
+    const DRAW_NAME = { measure: 'Measure', line: 'Line', hline: 'H-line', vline: 'V-line', trend: 'Trend', fifty: '50%', long: 'Long', short: 'Short' };
     function setTool(t) {
         tool = t;
         if (t !== 'fifty') fibDraft = null;
+        if (t !== 'trend') trendDraft = null;
+        if (t !== 'measure' && measure && !measure.done) measure = null;
         for (const b of document.querySelectorAll('#tools [data-tool]')) b.classList.toggle('on', b.dataset.tool === t);
         el('draw-btn').classList.toggle('on', !!DRAW_NAME[t]); el('draw-lbl').textContent = DRAW_NAME[t] || 'Draw';
         el('drawer').hidden = true; el('draw-btn').setAttribute('aria-expanded', 'false');
         cv.style.cursor = t ? 'crosshair' : '';
         if (t === 'alert') flashHint('Tap the chart at the price you want to be told about.', true);
         else if (t === 'hline') flashHint(`Tap a price. The line goes straight across the chart.${magnet ? ' The magnet puts it on the nearest high, low, open or close.' : ''}`, true);
+        else if (t === 'measure') flashHint(`Tap where the move starts, then where it ends. Or drag from one to the other.${innerWidth < 1024 ? '' : ' Shift + click does it too.'}`, true);
+        else if (t === 'vline') flashHint('Tap a candle. The line goes straight up and down, through the MACD too.', true);
+        else if (t === 'trend') flashHint(`Tap where the trend line starts, then where it ends. Or drag from one to the other.${magnet ? ' The magnet puts each end on the nearest high, low, open or close.' : ''}`, true);
         else if (t === 'fifty') flashHint('Tap the candle high (or low) where the move starts, then the other end. Or drag from one to the other.', true);
         else if (t === 'line') flashHint(`Tap where the line starts. It runs to the right.${magnet ? ' The magnet puts it on the nearest high, low, open or close.' : ''}`, true);
         else if (t) flashHint(`Tap the chart where you would enter the ${t === 'long' ? 'buy' : 'sell'}.`, true);
@@ -1227,6 +1460,8 @@
         for (const b of document.querySelectorAll('#eye-menu [data-hide]')) { const off = !!hide[b.dataset.hide]; b.classList.toggle('off', off); b.querySelector('em').textContent = off ? 'Hidden' : 'Shown'; }
         el('eye-btn').classList.toggle('on', HIDE_KINDS.some((k) => hide[k]));
     }
+    /** You just drew one: that kind of drawing is shown again, or it would vanish the moment you place it. */
+    function unhide(k) { if (hide[k]) { hide[k] = false; store.set('oo_hide', hide); renderHide(); } }
     el('eye-btn').addEventListener('click', (e) => { e.stopPropagation(); const m = el('eye-menu'); m.hidden = !m.hidden; el('eye-btn').setAttribute('aria-expanded', String(!m.hidden)); });
     el('eye-menu').addEventListener('click', (e) => {
         const b = e.target.closest('[data-hide]');
@@ -1236,9 +1471,23 @@
         renderHide(); dirty = true;
     });
     document.addEventListener('pointerdown', (e) => { if (!el('eye-menu').hidden && !e.target.closest('#eye-menu') && !e.target.closest('#eye-btn')) el('eye-menu').hidden = true; });
-    setInterval(() => { if (liveMode && bars.length) dirty = true; }, 1000);   // the countdown
+    setInterval(() => { if (liveMode && bars.length) dirty = true; if (sel && sel.kind === 'line') renderSel(); }, 1000);   // the countdown; a trend line's price at the last candle
 
-    function renderTf() { for (const b of document.querySelectorAll('#tf [data-tf]')) b.classList.toggle('on', Number(b.dataset.tf) === tf); }
+    function renderTf() {
+        for (const b of document.querySelectorAll('#tf [data-tf]')) b.classList.toggle('on', Number(b.dataset.tf) === tf);
+        el('fit').querySelector('span').textContent = tf === TICK_TF ? '1h' : '4h';
+        el('fit').title = tf === TICK_TF ? 'Show the whole current hour' : 'Show the whole current 4h block';
+    }
+    // the chart type: candles, or a line through the closes (like MT5's line chart)
+    function renderCtype() {
+        const on = ctype === 'line', b = el('ctype-btn');
+        b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
+        b.title = on ? 'Line chart on: tap for candles' : 'Line chart';
+    }
+    el('ctype-btn').addEventListener('click', () => {
+        ctype = ctype === 'line' ? 'candles' : 'line'; store.set('oo_ctype', ctype); renderCtype(); dirty = true;
+        flashHint(ctype === 'line' ? 'Line chart: one line through the closes. Tap Line again for candles.' : 'Candles.');
+    });
 
     // ---------------------------------------------------------------- markets
     function setSym(s, opts) {
@@ -1406,7 +1655,7 @@
         if (e.target.closest('[data-test]')) { unlockSound(); notify('Oracle of Omaha', 'This is how an alert pops up.', 'test'); startAlarm('Test alarm. Tap to stop.'); }
     });
 
-    // ---------------------------------------------------------------- trading: MT5 demo through the bridge (Scanner\mt5_bridge.py)
+    // ---------------------------------------------------------------- trading: MT5 through the bridge (Scanner\mt5_bridge.py), demo, or live once you turn Live on
     // You mark the trade with a Long / Short box (or press Trade this setup), press Trade, read the ticket, press Approve.
     // The bridge sends a market order with a protective stop beyond yours and watches your own (soft) stop next to MT5, so it
     // works with this page closed. The trades carry their own magic number, so the Scanner never moves or closes them.
@@ -1447,13 +1696,58 @@
         const box = el('nm-status'), s = nm.st;
         const n = nmPositions().length;
         el('tr-n').textContent = n ? String(n) : '';
+        renderLive();
         if (nm.up === null) { box.className = 'note-box'; box.innerHTML = '<span>Looking for the MT5 bridge…</span>'; return; }
         if (!nm.up) { box.className = 'note-box bad'; box.innerHTML = `<span class="eng-t"><b>${nm.err === OLD_BRIDGE ? 'Restart the bridge' : nm.err ? 'MT5 is not ready' : 'Trading is off'}</b><span>${esc(nm.err || NO_BRIDGE)}</span></span>`; return; }
-        const bad = !s.demo ? 'MT5 is logged in to a real account: trading from here only works on demo.' : !s.connected ? 'MT5 has lost its connection to Deriv.' : !s.algo ? 'Algo Trading is off in MT5: press its button in the MT5 toolbar.' : '';
+        const real = !s.demo, liveOk = real && !s.block;
+        const bad = real && s.block ? `MT5 is on a real account (${s.login}): new chart trades are blocked.` : !s.connected ? 'MT5 has lost its connection to Deriv.' : !s.algo ? 'Algo Trading is off in MT5: press its button in the MT5 toolbar.' : '';
         const h = s.hour;
-        box.className = `note-box ${bad ? 'bad' : 'live'}`;
-        box.innerHTML = `${bad ? '' : '<i class="dot"></i>'}<span class="eng-t" style="flex:1"><b>${bad ? esc(bad) : `MT5 demo · balance ${money(s.balance)}`}</b><span>${h.count} of ${h.limit} trades this hour${h.full ? ` · the next can go at ${hhmm(h.next)} UTC` : ''}</span></span>`;
+        box.className = `note-box ${bad ? 'bad' : liveOk ? 'real' : 'live'}`;
+        box.innerHTML = `${bad ? '' : '<i class="dot"></i>'}<span class="eng-t" style="flex:1"><b>${bad ? esc(bad) : liveOk ? `MT5 LIVE · account ${s.login} · balance ${money(s.balance)}` : `MT5 demo · balance ${money(s.balance)}`}</b><span>${h.count} of ${h.limit} trades this hour${h.full ? ` · the next can go at ${hhmm(h.next)} UTC` : ''}</span></span>`;
     }
+
+    // LIVE: the bridge only puts a new chart trade on a real account when you have turned Live on for that account number.
+    // A red LIVE badge in the header and on every ticket says when approving uses real money. Closing and moving a trade work
+    // on any account. The switch lives in the bridge (Scanner\nightmare.json), not in this page.
+    function renderLive() {
+        const s = nm.up && nm.st, real = !!(s && !s.demo), lv = (s && s.live) || {}, ok = real && !s.block;
+        const b = el('live-badge');
+        b.hidden = !real; b.classList.toggle('off', !ok);
+        const bt = ok ? 'LIVE' : 'REAL<span class="lb-x"> · Live off</span>';   // a phone shows just REAL
+        if (b.dataset.t !== bt) { b.innerHTML = bt; b.dataset.t = bt; }
+        b.title = ok ? `Live: approved chart trades on account ${s.login} use real money` : real ? 'MT5 is on a real account, but Live is off: new chart trades are blocked' : '';
+        let key, html;
+        if (!s) { key = 'none'; html = ''; }
+        else if (ok) {
+            key = `on|${s.login}`;
+            html = `<div class="live-box on"><span><b>LIVE is on for account ${s.login}</b><small>${esc(s.server)} · approved chart trades use real money</small></span><button type="button" data-live="off">Turn Live off</button></div>`;
+        } else if (real) {
+            key = `off|${s.login}|${lv.on ? lv.login : ''}`;
+            html = `<div class="live-box warn"><span><b>MT5 is on your real account ${s.login}</b><small>${esc(s.server)} · ${lv.on ? `Live is on for account ${lv.login}, not this one` : 'Live is off'}: new chart trades are blocked. Closing or moving a trade you have still works.</small></span>`
+                + `<button type="button" data-live="on">Turn on Live for ${s.login}</button>${lv.on ? '<button type="button" data-live="off" class="ghost">Turn Live off</button>' : ''}</div>`;
+        } else if (lv.on) {
+            key = `demo-on|${lv.login}`;
+            html = `<div class="live-box"><span><b>Live is on for account ${lv.login}</b><small>MT5 is on demo now, so new chart trades go on demo.</small></span><button type="button" data-live="off" class="ghost">Turn Live off</button></div>`;
+        } else { key = 'demo'; html = '<p class="muted small-t live-off">Live is off: chart trades only go on demo. To trade real money, log MT5 in to your real account, then turn Live on here.</p>'; }
+        const box = el('nm-live');
+        if (box.dataset.k !== key) { box.innerHTML = html; box.dataset.k = key; }
+    }
+    el('nm-live').addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-live]'), s = nm.st;
+        if (!b || !s || b.disabled) return;
+        const on = b.dataset.live === 'on';
+        if (on) {
+            const typed = window.prompt(`Turn on LIVE for account ${s.login} (${s.server})?\n\nApproved chart trades will use REAL MONEY on this account. You still approve every trade yourself.\n\nType LIVE to confirm:`);
+            if (typed == null) return;
+            if (typed.trim() !== 'LIVE') { flashHint('Live stays off: type LIVE in capitals to turn it on.'); return; }
+        }
+        b.disabled = true;
+        try {
+            await bridgeCall('/nm/live', on ? { on: true, confirm: 'LIVE', login: s.login } : { on: false });
+            flashHint(on ? `LIVE is on for account ${s.login}. Every ticket now says LIVE, and Approve uses real money.` : 'Live is off. New chart trades only go on demo.');
+        } catch (err) { flashHint(`Not changed: ${err.message || NO_BRIDGE}`); }
+        el('nm-live').dataset.k = ''; await pollBridge();
+    });
 
     // the ticket: everything about the trade before you approve it, read again from MT5 every second and a half
     // It opens from a Long / Short box (Trade), or straight from the Buy / Sell buttons on the chart: then there is no box,
@@ -1510,7 +1804,8 @@
         if (first || !el('tk-risk') || ticket.dir !== r.dir || ticket.mode !== rrMode) {   // built once (again on a flip); after that only the numbers change
             ticket.dir = r.dir; ticket.mode = rrMode;
             const qn = (id, step, ph) => `<input id="${id}" type="number" step="${step}" inputmode="decimal"${ph ? ` placeholder="${ph}"` : ''}>`;
-            box.innerHTML = `<div class="tk-h"><b class="${sell ? 'dn' : 'up'}">${side}</b><span>${esc(m.name)}</span><small>MT5 demo · at the price now</small><button class="x" data-tk="x" aria-label="Close the ticket">${X_IC}</button></div>`
+            box.innerHTML = `<div class="tk-h"><b class="${sell ? 'dn' : 'up'}">${side}</b><span>${esc(m.name)}</span><small id="tk-acct">MT5 · at the price now</small><button class="x" data-tk="x" aria-label="Close the ticket">${X_IC}</button></div>`
+                + '<div class="tk-live" id="tk-live" hidden></div>'
                 + (isQ ? `<div class="tk-side"><button data-tk="side" data-d="-1" class="${sell ? 'on dn' : ''}">Sell</button><button data-tk="side" data-d="1" class="${sell ? '' : 'on up'}">Buy</button></div>` : '')
                 + `<label class="tk-risk">Risk <input id="tk-risk" type="number" min="0.05" max="10" step="0.1" inputmode="decimal" value="${ticket.risk}">% of the balance <b id="tk-want"></b></label>`
                 + (isQ ? `<div class="tk-q"><label>Stop${qn('tk-sl', 'any')}</label><label>Target${qn('tk-tp', 'any', 'none')}</label>`
@@ -1552,8 +1847,15 @@
         const body = el('tk-body');
         if (body.dataset.h !== html) { body.innerHTML = html; body.dataset.h = html; }
         // the button itself is never replaced, so a tap is never lost to a refresh
+        const real = !!(q && q.live), live = real && !q.block;   // real: MT5 is on a real account; live: and Live is on for it
+        box.classList.toggle('live', live);
+        const acct = !q ? 'MT5 · at the price now' : live ? `MT5 LIVE · account ${q.login}` : real ? `MT5 real account ${q.login} · Live off` : 'MT5 demo · at the price now';
+        if (el('tk-acct').textContent !== acct) el('tk-acct').textContent = acct;
+        const lt = live ? `LIVE · real money · account ${q.login} (${q.server})` : real ? `Real account ${q.login} · Live is off, so this can't be placed` : '', tl = el('tk-live');
+        if (tl.textContent !== lt) tl.textContent = lt;
+        tl.hidden = !real; tl.classList.toggle('off', real && !live);
         const go = box.querySelector('[data-tk="go"]'), ok = !!(q && q.ok && !ticket.err && !ticket.busy);
-        const label = ticket.busy ? 'Sending…' : `Approve ${side}${q && q.ok ? ` ${q.lot} lots` : ''}`;
+        const label = ticket.busy ? 'Sending…' : `Approve ${live ? 'LIVE ' : ''}${side}${q && q.ok ? ` ${q.lot} lots` : ''}`;
         if (go.textContent !== label) go.textContent = label;
         if (go.disabled !== !ok) go.disabled = !ok;
         box.hidden = false;
@@ -1597,10 +1899,11 @@
         if (ticket.asked !== JSON.stringify(tkAsk(r))) { quoteTicket(); return; }
         ticket.busy = true; renderTicket();
         try {
-            const o = await bridgeCall('/nm/order', { sym: s, dir: q.dir, sl: q.soft, tp: q.tp, risk: q.risk_pct, approve: true });
+            // live: the bridge only takes an order for a real account when the ticket you approved said LIVE
+            const o = await bridgeCall('/nm/order', { sym: s, dir: q.dir, sl: q.soft, tp: q.tp, risk: q.risk_pct, approve: true, live: !!q.live });
             rr[s] = (rr[s] || []).filter((z) => z !== r); saveRR();          // the box becomes the trade's own lines
             closeTicket();
-            flashHint(`${r.dir < 0 ? 'SELL' : 'BUY'} ${m.name} ${o.volume} lots placed at ${Number(o.price).toFixed(m.dp)} (#${o.ticket}). Risk to your stop ${money(o.risk)}. The bridge watches your stop.`);
+            flashHint(`${o.live ? 'LIVE ' : ''}${r.dir < 0 ? 'SELL' : 'BUY'} ${m.name} ${o.volume} lots placed at ${Number(o.price).toFixed(m.dp)} (#${o.ticket}). Risk to your stop ${money(o.risk)}. The bridge watches your stop.`);
             await pollBridge();
             sel = nmPos(o.ticket) ? { kind: 'pos', id: o.ticket } : null; renderSel();
         } catch (e) {
@@ -1685,8 +1988,9 @@
         const mine = open ? nmPositions() : nm.st ? nm.st.closed : [];
         const nmRows = mine.map((p) => {
             const m = MK.get(p.sym) || { name: p.name, dp: p.digits ?? 2 }, f = (v) => (v == null ? '—' : Number(v).toFixed(m.dp));
+            const kind = open && nm.st && !nm.st.demo ? 'LIVE trade' : 'Chart trade';
             return `<div class="row nm" data-pos="${p.ticket}" data-sym="${esc(p.sym)}"><span class="ic ${p.dir > 0 ? 'up' : 'dn'}">${arrow(p.dir)}</span><span><b>${esc(m.name)} ${p.dir > 0 ? 'Buy' : 'Sell'} ${p.volume} lots</b>`
-                + (open ? `<small>Chart trade · in ${f(p.price_open)} · your stop ${f(p.soft)} · protective ${f(p.hard)}${p.tp ? ` · target ${f(p.tp)}` : ''}</small><small>${dayHHMM(p.time)} UTC · #${p.ticket}</small>`
+                + (open ? `<small>${kind} · in ${f(p.price_open)} · your stop ${f(p.soft)} · protective ${f(p.hard)}${p.tp ? ` · target ${f(p.tp)}` : ''}</small><small>${dayHHMM(p.time)} UTC · #${p.ticket}</small>`
                     : `<small>Chart trade · in ${f(p.price_open)} → out ${f(p.price_close)} · ${esc(p.why)}</small><small>${dayHHMM(p.time)} → ${dayHHMM(p.time_close)} UTC</small>`)
                 + `</span><span class="rt"><span class="pl ${p.profit >= 0 ? 'up' : 'dn'}">${signed(p.profit)}</span>${open ? `<button class="mini" data-edit="${p.ticket}">SL / TP</button><button class="mini dn" data-close="${p.ticket}">Close</button>` : ''}</span></div>`;
         });
@@ -1951,9 +2255,9 @@
     });
 
     // ---------------------------------------------------------------- go
-    window.addEventListener('keydown', (e) => { if (e.target.closest && e.target.closest('input')) return; if (e.key === 'Escape') { setTool(null); sel = null; closeTicket(); renderSel(); dirty = true; } if ((e.key === 'Delete' || e.key === 'Backspace') && sel && e.target === document.body) el('sel-bar').querySelector('[data-a="del"]')?.click(); });
+    window.addEventListener('keydown', (e) => { if (e.target.closest && e.target.closest('input')) return; if (e.key === 'Escape') { setTool(null); sel = null; measure = null; closeTicket(); renderSel(); dirty = true; } if ((e.key === 'Delete' || e.key === 'Backspace') && sel && e.target === document.body) el('sel-bar').querySelector('[data-a="del"]')?.click(); });
     alerts = readAlerts();
-    renderTheme(); renderTf(); renderMagnet(); renderCross(); renderHide(); renderMarkets(); renderHeader(); renderAlerts(); renderBell(); renderNotify(); renderTrades();
+    renderTheme(); renderTf(); renderCtype(); renderMagnet(); renderCross(); renderHide(); renderMarkets(); renderHeader(); renderAlerts(); renderBell(); renderNotify(); renderTrades();
     renderNmStatus(); renderNmSettings(); renderSetupForm(); setSideTab('setup'); renderPanes();
     setView('chart');
     pollBridge(); setInterval(pollBridge, 2000);

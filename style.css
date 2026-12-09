@@ -414,3 +414,23 @@ canvas#chart { display: block; width: 100%; height: 100%; touch-action: none; }
     body[data-view="setup"] .tabs { display: none; }
     .bottom button { font-size: 11px; }
 }
+
+/* LIVE: a real account. Red when approving uses real money; amber when MT5 is on a real account but Live is off */
+.live-badge { padding: 3px 9px; border-radius: 999px; background: var(--dn-d); color: #fff; font-size: 11.5px; font-weight: 800; letter-spacing: .06em; white-space: nowrap; animation: live-pulse 2s ease-in-out infinite; }
+.live-badge.off { background: var(--amber); color: #1d1d1d; letter-spacing: .02em; animation: none; }
+@keyframes live-pulse { 50% { box-shadow: 0 0 0 4px var(--dn-bg); } }
+.note-box.real { color: var(--dn-d); background: var(--dn-bg); border-color: var(--dn); }
+.note-box.real .dot { background: var(--dn); box-shadow: 0 0 0 3px var(--dn-bg); }
+.live-box { margin: 8px 12px 0; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--bd); background: var(--pan2); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12.5px; }
+.live-box span { flex: 1 1 180px; display: flex; flex-direction: column; gap: 2px; }
+.live-box small { color: var(--mut); }
+.live-box button { padding: 6px 12px; border-radius: 8px; font-weight: 700; background: var(--dn-d); color: #fff; white-space: nowrap; }
+.live-box button.ghost, .live-box.on button { background: var(--pan); color: var(--tx); border: 1px solid var(--bd2); }
+.live-box.on { border-color: var(--dn); background: var(--dn-bg); }
+.live-box.on b { color: var(--dn-d); }
+.live-box.warn { border-color: var(--amber); }
+.live-off { margin: 8px 12px 0; }
+.ticket.live { border: 2px solid var(--dn); }
+.tk-live { background: var(--dn-d); color: #fff; font-weight: 800; font-size: 12.5px; padding: 6px 10px; border-radius: 8px; text-align: center; letter-spacing: .02em; }
+.tk-live.off { background: var(--amber); color: #1d1d1d; }
+@media (max-width: 480px) { .live-badge .lb-x { display: none; } }
