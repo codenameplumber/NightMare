@@ -13,7 +13,7 @@
     <link rel="icon" href="icons/icon-192.png">
     <link rel="apple-touch-icon" href="icons/icon-192.png">
     <script>try { var t = localStorage.getItem('oo_theme'); document.documentElement.dataset.theme = t === 'dark' ? 'dark' : 'light'; } catch (e) { document.documentElement.dataset.theme = 'light'; }</script>
-    <link rel="stylesheet" href="style.css?v=1.16.0">
+    <link rel="stylesheet" href="style.css?v=1.32.1">
 </head>
 <body>
 <div class="alarm" id="alarm" hidden></div>
@@ -23,7 +23,7 @@
         <span class="logo" aria-hidden="true">O</span>
         <span class="brand-t"><b>Oracle of Omaha</b><small>(The Nightmare)</small></span>
     </div>
-    <button class="mkt-pick" id="mkt-pick" aria-label="Choose a market"><span id="mkt-name">—</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+    <button class="mkt-pick" id="mkt-pick" aria-label="Choose a market"><span class="mkt-flag" id="mkt-flag" hidden></span><span id="mkt-name">—</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
     <span class="mkt-price" id="mkt-price">—</span>
     <div class="bar-r">
         <span class="live-badge" id="live-badge" hidden>LIVE</span>
@@ -43,11 +43,21 @@
         <div class="toolbar">
             <div class="tfrow">
                 <div class="seg" id="tf">
-                    <button data-tf="30" title="30 seconds: built from the ticks">30s</button><button data-tf="60">1m</button><button data-tf="120">2m</button><button data-tf="180">3m</button><button data-tf="300">5m</button><button data-tf="900">15m</button><button data-tf="1800">30m</button><button data-tf="3600">1h</button>
+                    <button data-tf="10" title="10 seconds: built from the ticks">10s</button><button data-tf="30" title="30 seconds: built from the ticks">30s</button><button data-tf="60">1m</button><button data-tf="120">2m</button><button data-tf="180">3m</button><button data-tf="300">5m</button><button data-tf="900">15m</button><button data-tf="1800">30m</button><button data-tf="3600">1h</button>
                 </div>
                 <label class="icon sm date-btn" title="Go to a date"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><input type="date" id="date-in" aria-label="Go to a date"></label>
                 <button class="icon sm" id="now-btn" title="Back to now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h12M12 6l6 6-6 6M20 5v14"/></svg></button>
                 <button class="icon sm wide-btn" id="wide-btn" title="Chart only: hide both side panels" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M8 4.5v15M16 4.5v15"/></svg><i class="nav-dot" id="wide-dot" hidden></i></button>
+                <div class="rp-wrap">
+                    <button class="tool" id="rp-btn" title="Replay: play a past stretch tick by tick and practise on it"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M4 4v4.5h4.5"/><path d="M10.5 9.2v5.6l4.6-2.8z"/></svg><span>Replay</span></button>
+                    <div class="drawer rp-form" id="rp-form" hidden>
+                        <b>Replay</b><small id="rp-mkt"></small>
+                        <label>Date <input type="date" id="rp-date"></label>
+                        <label>Start time <input type="time" id="rp-time"></label>
+                        <button type="button" class="rp-go" id="rp-go">Start replay</button>
+                        <small>It runs from there for as long as you like. Practice trades are on paper only: nothing goes to MT5.</small>
+                    </div>
+                </div>
             </div>
             <div class="tools" id="tools">
                 <div class="draw-wrap">
@@ -70,6 +80,8 @@
                 <div class="draw-wrap eye-wrap">
                     <button class="tool" id="eye-btn" aria-expanded="false" aria-controls="eye-menu" title="Show or hide your drawings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span>Show</span></button>
                     <div class="drawer eye-menu" id="eye-menu" hidden>
+                        <button data-hide="struct"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l5-8 4 5 4-9 5 7"/></svg><span><b>Structure</b><small>HH, HL, LL, LH labels; the swings and their 25% on 1m; the trade lines on 30s</small></span><em>Shown</em></button>
+                        <button data-hide="dvg"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l16 4M4 17l16-3"/></svg><span><b>Divergence</b><small>DVG labels and lines on the chart and in the MACD</small></span><em>Shown</em></button>
                         <button data-hide="lines"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/></svg><span><b>Lines</b><small>Lines, horizontal, vertical and trend lines</small></span><em>Shown</em></button>
                         <button data-hide="fifty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 19h16"/><path d="M4 12h16" stroke-width="2.6"/></svg><span><b>50% tools</b><small>Your 50% measurements</small></span><em>Shown</em></button>
                         <button data-hide="rr"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="9" rx="1"/><rect x="4" y="13" width="16" height="7" rx="1"/></svg><span><b>Risk:reward</b><small>Long and short boxes</small></span><em>Shown</em></button>
@@ -78,6 +90,21 @@
                 </div>
                 <button class="tool ghost" id="fit" title="Show the whole current 4h block"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span>4h</span></button>
             </div>
+        </div>
+        <div class="rp-bar" id="rp-bar" hidden>
+            <b class="rp-tag">REPLAY</b>
+            <button type="button" id="rp-back" title="One candle back (left arrow; Shift = 10)">‹ Back</button>
+            <button type="button" id="rp-play" class="rp-main" title="Play or pause (space)">Play</button>
+            <button type="button" id="rp-step" title="One candle forward (right arrow; Shift = 10)">Step ›</button>
+            <select id="rp-speed" title="Speed" aria-label="Speed"><option value="1">1×</option><option value="5">5×</option><option value="20">20×</option><option value="60">60×</option><option value="200">200×</option></select>
+            <span class="rp-clock" id="rp-clock"></span>
+            <span class="rp-tr" id="rp-tr" hidden><b id="rp-pos"></b><label>Stop <input id="rp-sl" inputmode="decimal" autocomplete="off"></label><label>Target <input id="rp-tp" inputmode="decimal" autocomplete="off"></label><button type="button" id="rp-close">Close trade</button></span>
+            <span class="rp-acct"><label title="The practice balance: every result is added to it. Type a new one to start again">Balance $ <input id="rp-bal" inputmode="decimal" autocomplete="off"></label><label title="How much of the balance one trade risks at its stop">Risk % <input id="rp-risk" inputmode="decimal" autocomplete="off"></label><label title="Reward for 1 of risk: where the target of a practice trade starts. Change it on an open trade and its target moves">R:R 1 : <input id="rp-rr" inputmode="decimal" autocomplete="off"></label></span>
+            <button type="button" id="rp-al" title="Remove the replay alerts" hidden></button>
+            <span class="rp-sum" id="rp-sum"></span>
+            <button type="button" id="rp-export" title="Save the record of practice trades as one table (CSV): one row a trade, for Excel or for training a model">Export</button>
+            <button type="button" id="rp-clear" title="Empty the record of practice trades">Clear</button>
+            <button type="button" id="rp-exit" class="rp-x">Exit replay</button>
         </div>
         <div class="chart-wrap" id="chart-wrap">
             <div class="hint" id="hint" hidden></div>
@@ -98,8 +125,20 @@
             <button class="pane-x" id="side-hide" title="Hide this panel (the bell, or the panels button above the chart, brings it back)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
         </div>
         <section id="p-setup" class="side-p">
+            <div class="seg small su-view" id="su-view" hidden><button type="button" data-suv="marks" class="on">Marks · 30s</button><button type="button" data-suv="cross">MACD crosses</button></div>
+            <div id="su-marks">
+            <div class="note-box live" id="fd-head">Loading the markets…</div>
+            <details class="su-set" id="su-set"><summary>Settings <small>smallest swing, markets</small></summary><div id="su-form" class="su-form"></div></details>
+            <h3 id="fd-top-h">Flagged now</h3>
+            <div id="fd-top" class="list"></div>
+            <h3 id="fd-all-h">All 10 markets</h3>
+            <div id="fd-all" class="list"></div>
+            <h3>What happened</h3>
+            <div id="fd-log" class="list"></div>
+            <p class="muted small-t">30-second candles, closed candles only, wicks for the highs and lows. The swing runs from the last turn to the lowest or highest point since, and counts once it is bigger than the number of spreads set in Settings. Its 25% line is recalculated on every new low or high. Green or red = a 30s candle closed back past the 25% line and the MACD agrees (the MACD bar is already moving the trade's way: shrinking after the move against it). Amber = past the 25% but the MACD does not agree yet: wait. The stop is the swing's low (buy) or high (sell); the target is 1.7 times the stop distance. The entry makes that low or high the new last turn, so the same rule on the next swing is the opposite trade. The 1m chart shows the swings and a small dashed line with an X where structure broke (a 30s close past the last small low or high); the 30s chart shows only the live 25% and 50% lines, the stop and the target. It does not ring or pop up and it never trades.</p>
+            </div>
+            <div id="su-cross" hidden>
             <div class="note-box live" id="su-head">Loading the markets…</div>
-            <details class="su-set" id="su-set"><summary>Setup settings <small>candle, how many, chance, side, MACD height, markets</small></summary><div id="su-form" class="su-form"></div></details>
             <h3 id="su-top-h">Top 3 right now</h3>
             <div id="su-top" class="list"></div>
             <h3 id="su-all-h">All 10 markets</h3>
@@ -107,6 +146,7 @@
             <h3>Rang</h3>
             <div id="su-log" class="list"></div>
             <p class="muted small-t">A cross = the first MACD bar (12, 26, 9, as MT5 draws it) to close on the other side of its line, on the candle you pick. Early: it also rings while the candle forms; that can still go back, so at the close you get confirmed or went back. Only crosses inside this UTC hour count. Chance = how often a market moving at its normal speed reaches a new hour high (bars above) or low (bars below) in the minutes left. MACD height = how tall the cross bar is against that market's usual bar (100% = usual); under your height line it shows as short and does not ring. Tap a market to open it on the chart: the arrow in the MACD marks its cross candle. It never trades.</p>
+            </div>
         </section>
         <section id="p-alerts" class="side-p" hidden>
             <div class="note-box" id="notify-box"></div>
@@ -136,7 +176,7 @@
 
 <script>
 (function () {
-    var BUILD = '1.16.0';
+    var BUILD = '1.32.1';
     var paths = ['deriv-api.js', '../deriv-api.js'], i = 0;
     function next() {
         if (i >= paths.length) { document.getElementById('conn-t').textContent = 'Could not load deriv-api.js'; return; }
@@ -148,7 +188,11 @@
     }
     function boot() {     // the Setup watcher first, then the app (the app still runs if setup.js is missing)
         var su = document.createElement('script'); su.src = 'setup.js?v=' + BUILD;
-        su.onload = su.onerror = function () { var s = document.createElement('script'); s.src = 'app.js?v=' + BUILD; document.body.appendChild(s); };
+        su.onload = su.onerror = function () {
+            var mk = document.createElement('script'); mk.src = 'marks.js?v=' + BUILD;
+            mk.onload = mk.onerror = function () { var s = document.createElement('script'); s.src = 'app.js?v=' + BUILD; document.body.appendChild(s); };
+            document.body.appendChild(mk);
+        };
         document.body.appendChild(su);
     }
     next();

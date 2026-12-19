@@ -434,3 +434,73 @@ canvas#chart { display: block; width: 100%; height: 100%; touch-action: none; }
 .tk-live { background: var(--dn-d); color: #fff; font-weight: 800; font-size: 12.5px; padding: 6px 10px; border-radius: 8px; text-align: center; letter-spacing: .02em; }
 .tk-live.off { background: var(--amber); color: #1d1d1d; }
 @media (max-width: 480px) { .live-badge .lb-x { display: none; } }
+
+/* your flags on the market list: tap the flag for colour, note and order; drag the flag to move the market */
+.mk { grid-template-columns: auto minmax(0, 1fr) auto; cursor: pointer; padding-left: 4px; }
+.mk.flagged { box-shadow: inset 3px 0 0 var(--fc); }
+.mk-flag { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 7px; color: var(--mut); opacity: .45; touch-action: none; cursor: grab; }
+.mk-flag svg { width: 16px; height: 16px; }
+.mk-flag.on { color: var(--fc); opacity: 1; }
+.mk-flag.on .fl, .mkt-flag .fl { fill: currentColor; }
+.mk:hover .mk-flag, .mk-flag.open, .mk-flag:focus-visible { opacity: 1; }
+.mk-flag:hover, .mk-flag.open { background: var(--pan2); }
+.mk .note { font-size: 12px; font-weight: 700; color: var(--fc, var(--ac)); }
+.mk.dragging { background: var(--pan); box-shadow: var(--shadow), inset 3px 0 0 var(--fc, var(--ac)); position: relative; z-index: 2; }
+.mk.dragging .mk-flag { cursor: grabbing; }
+.mk-menu { margin: 2px 2px 8px; padding: 10px; border: 1px solid var(--bd); border-radius: 10px; background: var(--pan2); display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; }
+.mm-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.mm-l { font-weight: 700; color: var(--mut); margin-right: 2px; }
+.mk-menu .sw { width: 24px; height: 24px; border-radius: 50%; background: var(--sw); }
+.mk-menu .sw.on { box-shadow: 0 0 0 2px var(--pan2), 0 0 0 4px var(--tx); }
+.mk-menu .sw.none { background: var(--pan); border: 1px solid var(--bd2); color: var(--mut); font-weight: 700; line-height: 1; }
+.mk-menu .chip, .mk-menu [data-mo] { padding: 5px 10px; border-radius: 8px; border: 1px solid var(--bd); background: var(--pan); font-weight: 600; }
+.mk-menu .chip.on { background: var(--ac); color: #fff; border-color: var(--ac); }
+.mk-menu .done { background: var(--ac); color: #fff; border-color: var(--ac); margin-left: auto; }
+.mk-menu [data-mo]:disabled { opacity: .4; }
+.mm-in { padding: 6px 9px; border-radius: 8px; border: 1px solid var(--bd2); background: var(--pan); color: var(--tx); font: inherit; min-width: 0; }
+.mkt-flag { display: inline-flex; }
+.mkt-flag[hidden] { display: none; }
+.mkt-flag svg { width: 14px; height: 14px; }
+.mk > span:nth-child(2) { min-width: 0; }
+.mk .sub, .mk .note { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* market structure: the newest mark in words, over the chart */
+.st-line { margin: 0 12px 6px; padding: 6px 10px; border-radius: 9px; background: var(--pan); border: 1px solid var(--bd); font-size: 12.5px; font-weight: 600; color: var(--tx); }
+.st-line.dn { border-color: var(--dn); color: var(--dn-d); background: var(--dn-bg); }
+.st-line.up { border-color: var(--up); color: var(--up-d); background: var(--up-bg); }
+@media (max-width: 1023px) { .st-line { margin: 0 8px 6px; font-size: 12px; } }
+
+/* Setup tab: Marks / MACD crosses switch */
+.su-view { display: flex; margin: 0 0 8px; }
+.su-view button { flex: 1; }
+
+.su-card.am { border-left-color: #BA7517; } .su-card.am em { color: #BA7517; } .su-line .am { color: #BA7517; font-weight: 600; }
+
+/* replay (1.30.0) */
+.rp-wrap { position: relative; display: inline-flex; }
+#rp-btn.on { background: #BA7517; border-color: #BA7517; color: #fff; }
+.rp-form { width: 250px; padding: 12px; gap: 8px; left: auto; right: 0; }
+.rp-form > b { font-size: 14px; } .rp-form small { color: var(--mut); font-size: 11.5px; }
+.rp-form label { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 600; }
+.rp-form input, .rp-form select { padding: 6px 8px; border: 1px solid var(--bd); border-radius: 8px; background: var(--bg); color: var(--tx); font: inherit; }
+.rp-form .rp-go { padding: 9px; border-radius: 10px; background: var(--ac); color: #fff; font-weight: 700; justify-content: center; text-align: center; }
+.rp-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 7px 12px; margin: 0 12px 6px; border: 1px solid #BA7517; border-radius: 12px; background: var(--pan); font-size: 12.5px; flex: none; }
+.rp-bar[hidden] { display: none; }
+.rp-bar button, .rp-bar select { padding: 5px 11px; border: 1px solid var(--bd); border-radius: 8px; background: var(--bg); color: var(--tx); font-weight: 600; font-size: 12.5px; }
+.rp-bar button:disabled { opacity: .45; }
+.rp-bar .rp-main { background: var(--ac); border-color: var(--ac); color: #fff; min-width: 62px; }
+.rp-bar .rp-x { margin-left: auto; }
+.rp-tag { background: #BA7517; color: #fff; padding: 3px 8px; border-radius: 6px; font-size: 11px; letter-spacing: .04em; }
+.rp-clock { font-family: ui-monospace, Consolas, monospace; font-weight: 600; }
+.rp-tr { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-left: 8px; border-left: 1px solid var(--bd); }
+.rp-tr[hidden] { display: none; }
+.rp-tr label { display: inline-flex; align-items: center; gap: 4px; color: var(--mut); }
+.rp-tr input { width: 96px; padding: 4px 6px; border: 1px solid var(--bd); border-radius: 7px; background: var(--bg); color: var(--tx); font: inherit; }
+.rp-tr .up { color: var(--up-d); } .rp-tr .dn { color: var(--dn-d); }
+.rp-sum { color: var(--mut); }
+.rp-acct { display: inline-flex; align-items: center; gap: 8px; padding-left: 8px; border-left: 1px solid var(--bd); }
+.rp-acct label { display: inline-flex; align-items: center; gap: 4px; color: var(--mut); }
+.rp-acct input { width: 70px; padding: 4px 6px; border: 1px solid var(--bd); border-radius: 7px; background: var(--bg); color: var(--tx); font: inherit; }
+.rp-acct input#rp-risk { width: 46px; } .rp-acct input:disabled { opacity: .6; }
+#rp-al { border-color: #BA7517; color: #BA7517; }
+.rp-acct input#rp-rr { width: 46px; }

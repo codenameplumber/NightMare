@@ -9,7 +9,7 @@
 //    lot for your risk and the $ and points to your stop, the protective stop and the target. Nothing is sent until you
 //    press Approve. Or press Buy / Sell on the chart: the same ticket, with no box, your stop and target typed in it or
 //    dragged as two lines. The box's target is set by R:R (1 : any number) or by % (risk % of the balance -> target %).
-//    Open trades are drawn in their hour box: drag your stop or target to move them, or tap SL / TP to type them
+//    Open trades are drawn in their hour box: drag your stop or target to move them, or tap Edit R:R (1:1 / 1:2 / 1:3, or type them), then Adjust
 //    (by price, R:R or %) and press Adjust.
 //  - Trades: these chart trades, and the Scanner's paper and MT5 demo trades read from this browser.
 //  - Setup: the MACD crosses of the 10 markets (setup.js, the same reading and settings as Scanner/cross.html): the best
@@ -48,7 +48,7 @@
 
     // ---------------------------------------------------------------- state
     let sym = MK.has(store.get('oo_sym', '')) ? store.get('oo_sym') : '1HZ75V';
-    let tf = [30, 60, 120, 180, 300, 900, 1800, 3600].includes(store.get('oo_tf', 60)) ? store.get('oo_tf', 60) : 60;
+    let tf = [10, 30, 60, 120, 180, 300, 900, 1800, 3600].includes(store.get('oo_tf', 60)) ? store.get('oo_tf', 60) : 60;
     let bars = [];                       // { t, o, h, l, c } on the chosen timeframe, oldest first
     let macd = null;                     // { main: [], sig: [] }
     let view = null;                     // { right, n } in bar-index units (right may run past the last bar)
@@ -79,6 +79,11 @@
     // the Setup tab: MACD crosses on the 10 markets (setup.js; the same reading and settings as Scanner/cross.html)
     const setup = window.NightSetup ? window.NightSetup.create({ store, onAlert: (ev) => setupAlert(ev), onChange: () => { suDirty = true; dirty = true; } }) : null;
     let suDirty = true, setupLog = [];
+    // the swing reader (marks.js): his 25% / 50% turn rule on the 30 s candles of the 10 markets. Flags only, nothing rings
+    const finder = window.NightMarks ? window.NightMarks.create({ store, isOff: (s) => !!(setup && setup.S.off.includes(s)), onAlert: (ev) => finderAlert(ev), onChange: () => { fdDirty = true; if (isTick(tf) || tf === 60) dirty = true; }, mult: store.get('oo_swmult2', 20) }) : null;
+    let rp = null;                       // the replay running on the chart (see REPLAY below); null = live
+    const qNow = () => (rp && rp.ready ? { price: rp.price, prev: rp.price, hourOpen: NaN, dir: 0 } : quotes.get(sym));
+    let fdDirty = true, fdLog = [], suView = 'marks';   // the MACD crosses view was taken off the Setup tab (1.22.1): Marks only
     const fp = (v, m = MK.get(sym)) => (Number.isFinite(v) ? v.toFixed(m.dp) : '—');
 
     // ---------------------------------------------------------------- connection
@@ -134,6 +139,7 @@
     // one candle: open = its first price, high, low, close = its last. History comes 2000 ticks a page (about 33 minutes on
     // a (1s) market, 66 on the others); on the live chart every tick goes into the candle forming.
     const TICK_TF = 30, TICK_PAGE = 2000;
+    const isTick = (g) => g === 10 || g === TICK_TF;      // the 10 s and 30 s charts are both built from the ticks
     const tickSec = (s) => (s.startsWith('1HZ') ? 1 : 2);
     const pagesFor = (s, sec) => Math.min(8, Math.ceil(sec / (TICK_PAGE * tickSec(s))) + 1);
     /** One price into a candle list. A new candle starts when its 30 s begin; a 30 s with no price at all (the feed was
@@ -176,7 +182,11 @@
 
     /** opts: { fit } shows the current 4h block; { keep: { tL, tR } } shows that time span; { at } shows the day starting there. */
     async function loadChart(opts = {}) {
-        const seq = ++loadSeq, s = sym, g = tf, tick = g === TICK_TF;
+        if (rp && rp.ready) {                              // replay: the chart shows the replay's candles, on 30s or 1m only
+            if (!isTick(tf) && tf !== 60) { tf = 60; store.set('oo_tf', tf); renderTf(); flashHint('Replay runs on the 10s, 30s and 1m charts.'); }
+            ++loadSeq; rpShow(); el('loading').hidden = true; return;
+        }
+        const seq = ++loadSeq, s = sym, g = tf, tick = isTick(g);
         if (chartStop) { try { chartStop(); } catch { /* closed */ } chartStop = null; }
         el('loading').hidden = false; el('loading').textContent = 'Loading the chart…';
         if (!sock || !sock.isOpen) return;
@@ -240,11 +250,11 @@
         }
     }
     async function loadOlder() {
-        if (loadingMore || noOlder || !bars.length || !sock || !sock.isOpen) return;
+        if (rp || loadingMore || noOlder || !bars.length || !sock || !sock.isOpen) return;
         loadingMore = true;
         const seq = loadSeq, s = sym, g = tf, first = bars[0].t;
         try {
-            const tick = g === TICK_TF;
+            const tick = isTick(g);
             const add = tick ? (await fetchTickBars(s, g, first - 240 * g, first - 1, pagesFor(s, 240 * g))).filter((b) => b.t < first)
                 : (await fetchRange(s, g, first - 1000 * g, first - 1)).filter((b) => b.t < first);
             if (seq !== loadSeq) return;
@@ -255,11 +265,11 @@
         } catch { /* try again on the next scroll */ } finally { loadingMore = false; }
     }
     async function loadNewer() {
-        if (loadingMore || !bars.length || !sock || !sock.isOpen) return;
+        if (rp || loadingMore || !bars.length || !sock || !sock.isOpen) return;
         loadingMore = true;
         const seq = loadSeq, s = sym, g = tf, last = bars[bars.length - 1].t, now = nowS();
         try {
-            const tick = g === TICK_TF;
+            const tick = isTick(g);
             const add = tick ? (await fetchTickBars(s, g, last - g, Math.min(now, last + 240 * g), pagesFor(s, 240 * g))).filter((b) => b.t >= last)
                 : (await fetchRange(s, g, last + 1, Math.min(now, last + 1000 * g))).filter((b) => b.t > last);
             if (seq !== loadSeq) return;
@@ -347,7 +357,7 @@
     function fit4h() {
         if (!bars.length) return;
         const last = bars[bars.length - 1];
-        const span = tf === TICK_TF ? H1 : H4;              // 30 s: the current hour (a 4h block is 480 of them)
+        const span = isTick(tf) ? H1 : H4;              // 30 s: the current hour (a 4h block is 480 of them)
         const tc = view ? Math.max(bars[0].t, Math.min(last.t, tOfIdx(view.right - view.n / 2))) : last.t, b0 = tc - (tc % span), b1 = b0 + span;
         const i0 = idxOfT(b0), i1 = idxOfT(b1);
         const pad = Math.max(2, (i1 - i0) * 0.06);
@@ -479,6 +489,12 @@
             cx.fillRect(Math.round(x - body / 2), Math.min(yo, yc), Math.max(1, Math.round(body)), Math.max(1, Math.abs(yc - yo)));
         }
 
+        // market structure: highs, lows, possible buy / sell
+        drawSwingLines();
+        drawReplay();
+        drawStructure(phone);
+        drawTempRuns(phone);   // TEMPORARY, 12 Dec 2026: see TEMP_RUNS
+
         // risk-to-reward boxes
         if (!hide.rr) for (const r of rr[sym] || []) drawRR(r, m);
 
@@ -515,7 +531,7 @@
         }
 
         // the price now
-        const last = bars[bars.length - 1], q = quotes.get(sym), px = q ? q.price : last.c;
+        const last = bars[bars.length - 1], q = qNow(), px = q ? q.price : last.c;
         if (px >= lo && px <= hi) {
             const y = Math.round(Y(px)) + 0.5, c = px >= last.o ? col.up : col.dn;
             cx.strokeStyle = c; cx.lineWidth = 1; cx.setLineDash([2, 3]); cx.beginPath(); cx.moveTo(L, y); cx.lineTo(R, y); cx.stroke(); cx.setLineDash([]);
@@ -713,7 +729,7 @@
         cx.font = `600 ${G.W < 600 ? 10.5 : 11}px "Segoe UI", system-ui, sans-serif`; cx.textAlign = 'right'; cx.textBaseline = 'bottom'; cx.fillStyle = col.fib;
         for (const [p, lab] of [[f.p1, '0%'], [mid, '50%'], [f.p2, '100%']]) cx.fillText(`${lab}  ${fp(p)}`, xa + w - 4, Y(p) - 3);
         if (!draft) {
-            const q = quotes.get(sym), px = q ? q.price : bars[bars.length - 1].c, above = px > mid;
+            const q = qNow(), px = q ? q.price : bars[bars.length - 1].c, above = px > mid;
             const text = above ? '▲ above 50% · potential bullish' : '▼ below 50% · potential bearish';
             const tw = cx.measureText(text).width + 14, tx = Math.max(L + 4, xa + w - tw - 4);
             cx.fillStyle = above ? col.up : col.dn; roundRect(tx, ym + 4, tw, 19, 6); cx.fill();
@@ -723,6 +739,203 @@
             cx.fillStyle = col.bg; cx.strokeStyle = col.fib; cx.lineWidth = 2;
             for (const [x, y] of [[X(i1), y1], [X(i2), y2], [xa + w, ym]]) { cx.beginPath(); cx.arc(x, y, 6, 0, Math.PI * 2); cx.fill(); cx.stroke(); }
         }
+    }
+
+
+    // ---------------------------------------------------------------- market structure (1.20.0): his 25% / 50% swing rule, 12 Dec 2026
+    // Read from the LINE chart (the closes), written on the candles.
+    //   Price falls from a high to a low and starts back up. Measure that fall. When price has taken back 25% of it the low is
+    //   POSSIBLE (faded label with a ?). At 50% the low is CONFIRMED and gets its label. Then the rise from that low to the next top
+    //   is measured the same way for the high. And so on, swing after swing.
+    //   HH / LH = against the confirmed high before; LL / HL = against the confirmed low before.
+    //   A move back smaller than ST_MIN usual candles never counts, so the small wiggles are left out; one of ST_MAX usual candles always counts.
+    // Divergence (30s chart only), at a LL: price is lower but the MACD's bottom is HIGHER, either than its own earlier bottom inside the
+    // same move down, or than its bottom at the low before. Mirror at a HH.
+    // A confirmed label never moves. The candle still forming is never used. Shown on 30s to 5m.
+    const ST_MAYBE = 0.25, ST_SURE = 0.5, ST_MIN = 2, ST_MAX = 5;
+    let stCache = { k: '', P: [], maybe: null };
+    function structure() {
+        const none = { P: [], maybe: null }, n = bars.length - 1;
+        if (!macd || n < 60 || tf > 300) return none;
+        const key = `${sym}|${tf}|${bars[0].t}|${n}|${bars[n - 1].t}|${hide.dvg ? 1 : 0}`;
+        if (stCache.k === key) return stCache;
+        const P = [], c = (i) => bars[i].c, m = macd.main, wantDiv = tf === TICK_TF && !hide.dvg;   // divergence has its own switch in Show
+        let last = null, cand = 0, hi = 0, lo = 0, sum = 0, prevH = null, prevL = null, u = 0;
+        // how far back price must come: that share of the swing, but never under ST_MIN usual candles, and never more than ST_MAX of them
+        // (a long straight run has no 50% pullback for hours; a clear turn there still counts)
+        const need = (share, leg, uu) => Math.min(Math.max(share * leg, (share / ST_SURE) * ST_MIN * uu), (share / ST_SURE) * ST_MAX * uu);
+        const ext = (from, to, up) => { let k = from; for (let j = from; j <= to; j++) if (up ? c(j) > c(k) : c(j) < c(k)) k = j; return k; };
+        const add = (up, k, at) => {
+            const prev = up ? prevH : prevL, from = last ? last.i : Math.max(0, k - 10);
+            let mi = from; for (let j = from; j <= at; j++) if (up ? m[j] > m[mi] : m[j] < m[mi]) mi = j;     // the MACD's own top / bottom on this swing
+            const p = { kind: up ? 'H' : 'L', i: k, at, v: c(k), mi, mv: m[mi], tag: !prev ? (up ? 'H' : 'L') : up ? (c(k) > prev.v ? 'HH' : 'LH') : (c(k) < prev.v ? 'LL' : 'HL') };
+            p.div = null;
+            if (wantDiv && (p.tag === 'HH' || p.tag === 'LL')) {
+                // 1) inside this one move: the MACD made its bottom earlier, bounced, and its bottom AT the new low is higher (price lower, MACD higher)
+                let k2 = Math.max(from, k - 2); for (let j = k2; j <= Math.min(at, k + 2); j++) if (up ? m[j] > m[k2] : m[j] < m[k2]) k2 = j;
+                let mid = up ? Infinity : -Infinity; for (let j = mi + 1; j < k2; j++) mid = up ? Math.min(mid, m[j]) : Math.max(mid, m[j]);
+                if (mi < k2 - 3 && (up ? m[k2] < m[mi] && mid < m[k2] && c(k) > c(mi) : m[k2] > m[mi] && mid > m[k2] && c(k) < c(mi))) p.div = { pa: mi, a: mi, ma: m[mi], b: k2, mb: m[k2] };
+                // 2) against the swing before: a lower low whose MACD bottom is higher than the last low's MACD bottom
+                else if (up ? p.mv < prev.mv : p.mv > prev.mv) p.div = { pa: prev.i, a: prev.mi, ma: prev.mv, b: mi, mb: m[mi] };
+            }
+            P.push(p); if (up) prevH = p; else prevL = p;
+            last = p; cand = ext(k + 1, at, !up);
+        };
+        for (let i = 1; i < n; i++) {
+            sum += Math.abs(c(i) - c(i - 1)); if (i > 50) sum -= Math.abs(c(i - 50) - c(i - 51));
+            u = sum / Math.min(i, 50);                                // a usual candle's move, on the 50 before
+            if (!last) {                                             // the very first swing on the chart: a turn of 3 usual candles
+                if (c(i) > c(hi)) hi = i; if (c(i) < c(lo)) lo = i;
+                if (hi < i && c(hi) - c(i) >= 3 * u) add(true, hi, i); else if (lo < i && c(i) - c(lo) >= 3 * u) add(false, lo, i);
+                continue;
+            }
+            const up = last.kind === 'L';                             // after a low we are waiting for the next high
+            if (up ? c(i) > c(cand) : c(i) < c(cand)) cand = i;
+            const leg = Math.abs(c(cand) - last.v), back = Math.abs(c(i) - c(cand));
+            if (cand < i && back >= need(ST_SURE, leg, u)) add(up, cand, i);
+        }
+        let maybe = null;                                            // the swing still forming: 25% back = possible
+        if (last && n - 1 > cand) {
+            const up = last.kind === 'L', leg = Math.abs(c(cand) - last.v), back = Math.abs(c(n - 1) - c(cand)), prev = up ? prevH : prevL;
+            if (cand > last.i && back >= need(ST_MAYBE, leg, u) && (up ? c(n - 1) < c(cand) : c(n - 1) > c(cand)))
+                maybe = { kind: up ? 'H' : 'L', i: cand, v: c(cand), pct: leg > 0 ? back / leg : 0, tag: `${!prev ? (up ? 'H' : 'L') : up ? (c(cand) > prev.v ? 'HH' : 'LH') : (c(cand) < prev.v ? 'LL' : 'HL')}?` };
+        }
+        stCache = { k: key, P, maybe };
+        return stCache;
+    }
+    function drawStructure(phone) {
+        const S = hide.struct ? { P: [], maybe: null } : structure();
+        if (!S.P.length) return;
+        const { X, Y, L, R, T, B } = G, i0 = G.left - 2, i1 = G.left + (R - L) / G.bw + 2, used = [];
+        cx.save(); cx.beginPath(); cx.rect(L, T, R - L, B - T); cx.clip();
+        const fs = phone ? 9 : 10, GAP = 7;                // small text, always a clear gap from the candles and from the other labels
+        cx.font = `700 ${fs}px "Segoe UI", system-ui, sans-serif`; cx.textAlign = 'center'; cx.textBaseline = 'bottom';
+        const put = (p, text, fade) => {
+            const up = p.kind === 'H', w = cx.measureText(text).width, x = X(p.i + 0.5);
+            // clear of every candle the words sit over, not only the swing's own candle
+            const span = Math.ceil((w / 2 + 2) / G.bw); let edge = up ? -Infinity : Infinity;
+            for (let j = Math.max(0, p.i - span); j <= Math.min(bars.length - 1, p.i + span); j++) edge = up ? Math.max(edge, bars[j].h) : Math.min(edge, bars[j].l);
+            const y = up ? Y(edge) - GAP : Y(edge) + GAP + fs;
+            const box = { x0: x - w / 2 - 5, x1: x + w / 2 + 5, y0: y - fs - 4, y1: y + 4 };
+            if (used.some((q) => box.x0 < q.x1 && box.x1 > q.x0 && box.y0 < q.y1 && box.y1 > q.y0)) return;
+            used.push(box);
+            cx.globalAlpha = fade ? 0.55 : 1;
+            cx.fillStyle = p.div ? col.amber : /^(HH|HL)/.test(text) ? col.up : /^(LL|LH)/.test(text) ? col.dn : col.mut;
+            cx.fillText(text, x, y); cx.globalAlpha = 1;
+        };
+        if (S.maybe && S.maybe.i >= i0 && S.maybe.i <= i1) put(S.maybe, S.maybe.tag, true);
+        for (let n = S.P.length - 1; n >= 0; n--) {      // newest first: an older one that would sit on a newer one is left out
+            const p = S.P[n];
+            if (p.i < i0) break;
+            if (p.i > i1 && !(p.div && p.div.pa <= i1)) continue;
+            if (p.div) {                                 // divergence: a line from the low before to this low (the MACD panel draws its own)
+                cx.strokeStyle = col.amber; cx.lineWidth = 1; cx.globalAlpha = 0.8; cx.beginPath();
+                const yy = (q) => (q.kind === 'H' ? Y(bars[q.i].h) : Y(bars[q.i].l));
+                cx.moveTo(X(p.div.pa + 0.5), yy({ kind: p.kind, i: p.div.pa })); cx.lineTo(X(p.i + 0.5), yy(p)); cx.stroke(); cx.globalAlpha = 1;
+            }
+            if (p.i <= i1) put(p, p.div ? `${p.tag} DVG` : p.tag, false);
+        }
+        cx.restore();
+    }
+    // ---------------------------------------------------------------- the swings of the rule (marks.js) on the chart
+    // On the 1m and the 30s chart, for the last 12 hours of the market you have open: every swing as a faint dashed line with
+    // its 25% (amber) and 50% (blue), a short dashed line with an X where structure broke, and for the swing running now the
+    // live 25% and 50%, plus the stop, the target and the entry arrow while a trade is flagged.
+    function drawSwingLines() {
+        if (hide.struct || !G || !bars.length || (!isTick(tf) && tf !== 60)) return;
+        const m = finder && finder.M.get(sym), s = rp ? rp.sig : m && m.ready ? m.sig : null;   // replay: only what has played so far
+        if (!s) return;
+        if (!rp) finder.deepen(sym);                                     // once per market: fetch the 12 hours behind it
+        const { X, Y, L, R, T, B } = G, xi = (t) => X(idxOfT(t) + 0.5), xNow = X(bars.length), T0 = s.tr, t0 = bars[0].t, BLUE = '#378ADD';
+        cx.save(); cx.beginPath(); cx.rect(L, T, R - L, B - T); cx.clip();
+        cx.font = '600 10px "Segoe UI", system-ui, sans-serif'; cx.textAlign = 'right'; cx.textBaseline = 'bottom';
+        const line = (x0, x1, p, color, text, dash, alpha) => {
+            const y = Math.round(Y(p)) + 0.5;
+            cx.globalAlpha = alpha; cx.strokeStyle = color; cx.fillStyle = color; cx.lineWidth = 1.3; cx.setLineDash(dash);
+            cx.beginPath(); cx.moveTo(Math.max(L, x0), y); cx.lineTo(x1, y); cx.stroke(); cx.setLineDash([]);
+            if (text && x1 - x0 > 30) cx.fillText(text, x1 - 3, y - 2);
+        };
+        for (const g of s.legs) {                               // the past swings, faint
+            if (g.bt < t0) continue;
+            const xa = xi(Math.max(g.at, t0)), xb = xi(g.bt), xe = Math.max(xi(g.et), xb + 8);
+            if (xe < L || xa > R) continue;
+            cx.globalAlpha = 0.5; cx.strokeStyle = col.mut; cx.lineWidth = 1; cx.setLineDash([3, 3]);
+            if (g.at >= t0) { cx.beginPath(); cx.moveTo(xa, Y(g.ap)); cx.lineTo(xb, Y(g.bp)); cx.stroke(); }
+            cx.setLineDash([]);
+            line(xb, xe, g.bp - 0.25 * (g.bp - g.ap), col.amber, '25%', [], 0.9);
+            line(xb, xe, g.bp - 0.5 * (g.bp - g.ap), BLUE, '50%', [], 0.9);
+        }
+        cx.globalAlpha = 0.85; cx.strokeStyle = col.mut; cx.lineWidth = 1; cx.setLineDash([3, 3]);
+        if (s.turnT >= t0) { cx.beginPath(); cx.moveTo(xi(s.turnT), Y(s.turnP)); cx.lineTo(xi(s.extT), Y(s.extP)); cx.stroke(); }
+        cx.setLineDash([]);
+        cx.lineWidth = 1.2; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.font = '700 11px "Segoe UI", system-ui, sans-serif';
+        for (const k of s.brk) {                                // where structure broke: a short dashed line with an X in its centre
+            if (k.pt < t0) continue;
+            const x0 = xi(k.pt), x1 = xi(k.t), y = Math.round(Y(k.p)) + 0.5;
+            if (x1 < L || x0 > R) continue;
+            cx.globalAlpha = 0.85; cx.strokeStyle = cx.fillStyle = k.up ? col.up : col.dn; cx.setLineDash([2, 3]);
+            const xm = (x0 + x1) / 2;
+            cx.beginPath(); cx.moveTo(x0, y); cx.lineTo(xm - 6, y); cx.moveTo(xm + 6, y); cx.lineTo(x1, y); cx.stroke(); cx.setLineDash([]);
+            cx.fillText('✕', xm, y);
+        }
+        cx.textAlign = 'right'; cx.textBaseline = 'bottom'; cx.font = '600 10px "Segoe UI", system-ui, sans-serif';
+        if (s.ok) {                                             // the swing running now: its 25% and 50%, recalculated on every 30s candle
+            line(xi(s.extT), xNow, s.p25, col.amber, `25% ${fp(s.p25)}`, [], s.state === 'amber' ? 1 : 0.85);
+            line(xi(s.extT), xNow, s.p50, BLUE, `50% ${fp(s.p50)}`, [], 0.85);
+        }
+        if (T0 && T0.alive) {
+            const xe = xi(T0.t), up = T0.side > 0, ye = Y(T0.price);
+            line(xe, xNow, T0.stop, col.dn, `stop ${fp(T0.stop)}`, [5, 3], 0.9);
+            line(xe, xNow, T0.tp, col.up, `target ${fp(T0.tp)}`, [5, 3], 0.9);
+            cx.globalAlpha = 1; cx.fillStyle = up ? col.up : col.dn; cx.beginPath();
+            cx.moveTo(xe, ye + (up ? 6 : -6)); cx.lineTo(xe - 6, ye + (up ? 16 : -16)); cx.lineTo(xe + 6, ye + (up ? 16 : -16)); cx.closePath(); cx.fill();
+        }
+        cx.globalAlpha = 1; cx.restore();
+    }
+    // ---------------------------------------------------------------- TEMPORARY (1.21.1, 12 Dec 2026)
+    // The 14 swings on V10, 30s chart, 12 Dec, that ran 5+ points after the mark was formed. A dot where the mark formed, a dashed
+    // line to where the run reversed, and its number + points. V10 only, 30s and 1m only.
+    // To remove: delete this block and the one drawTempRuns() call in draw().
+    // [ candle where the mark formed, candle of the reversal, +1 up / -1 down, points run, price at the mark, price at the reversal ]
+    const TEMP_RUNS = [[1797035490, 1797036990, -1, 5.6, 4959.78, 4954.19], [1797039390, 1797040200, 1, 6.3, 4954.28, 4960.6], [1797041310, 1797042630, 1, 5.7, 4958.13, 4963.79],
+        [1797045090, 1797046020, -1, 5.9, 4962.26, 4956.38], [1797051480, 1797052770, -1, 8.5, 4956.56, 4948.03], [1797053100, 1797055140, -1, 10.3, 4948.64, 4938.33],
+        [1797056460, 1797058380, 1, 6.2, 4937.06, 4943.22], [1797060000, 1797062250, -1, 7.4, 4939.05, 4931.62], [1797065940, 1797068580, 1, 12.1, 4934.22, 4946.32],
+        [1797071970, 1797073380, -1, 7.2, 4945.12, 4937.87], [1797074250, 1797075090, 1, 5.2, 4940.41, 4945.66], [1797082050, 1797083400, 1, 5.5, 4946.52, 4952.01],
+        [1797096300, 1797097080, 1, 5.5, 4952.93, 4958.45], [1797097560, 1797099510, -1, 5.4, 4955.38, 4949.97]];
+    function drawTempRuns(phone) {
+        if (sym !== 'R_10' || tf > 60 || !bars.length) return;
+        const { X, Y, L, R, T, B } = G;
+        cx.save(); cx.beginPath(); cx.rect(L, T, R - L, B - T); cx.clip();
+        cx.font = `700 ${phone ? 10 : 11}px "Segoe UI", system-ui, sans-serif`; cx.textAlign = 'left'; cx.textBaseline = 'middle';
+        TEMP_RUNS.forEach((r, k) => {
+            const xa = X(Math.floor(idxOfT(r[0])) + 0.5), xb = X(Math.floor(idxOfT(r[1])) + 0.5);
+            if (xb < L - 40 || xa > R + 40) return;
+            const up = r[2] > 0, ya = Y(r[4]), yb = Y(r[5]), c = up ? col.up : col.dn;
+            cx.strokeStyle = c; cx.fillStyle = c; cx.lineWidth = 2; cx.setLineDash([6, 4]);
+            cx.beginPath(); cx.moveTo(xa, ya); cx.lineTo(xb, yb); cx.stroke(); cx.setLineDash([]);
+            cx.beginPath(); cx.arc(xa, ya, 4.5, 0, Math.PI * 2); cx.fill();
+            cx.beginPath(); cx.arc(xb, yb, 4.5, 0, Math.PI * 2); cx.lineWidth = 2; cx.stroke();
+            const text = `#${k + 1} ${up ? 'UP' : 'DOWN'} ${r[3]}`, w = cx.measureText(text).width + 10, ly = up ? ya + 16 : ya - 16;
+            cx.globalAlpha = 0.9; roundRect(xa - 6, ly - 8, w, 16, 4); cx.fill(); cx.globalAlpha = 1;
+            cx.fillStyle = '#fff'; cx.fillText(text, xa - 1, ly);
+        });
+        cx.restore();
+    }
+
+    /** In the MACD panel: the same divergence, drawn between the two MACD lows (or highs). */
+    function drawDivMacd(X, MY, L, R, MT, MB) {
+        const S = hide.struct ? null : structure();
+        if (!S || !S.P.length) return;
+        cx.save(); cx.beginPath(); cx.rect(L, MT, R - L, MB - MT); cx.clip();
+        cx.strokeStyle = col.amber; cx.fillStyle = col.amber; cx.lineWidth = 1;
+        for (const p of S.P) {
+            if (!p.div) continue;
+            const xa = X(p.div.a + 0.5), xb = X(p.div.b + 0.5);
+            if (xb < L || xa > R) continue;
+            cx.beginPath(); cx.moveTo(xa, MY(p.div.ma)); cx.lineTo(xb, MY(p.div.mb)); cx.stroke();
+            for (const [x, v] of [[xa, p.div.ma], [xb, p.div.mb]]) { cx.beginPath(); cx.arc(x, MY(v), 2.5, 0, Math.PI * 2); cx.fill(); }
+        }
+        cx.restore();
     }
 
     /** An open trade's box: from its candle to the end of the hour (the hour now, if it has run past its own). */
@@ -758,7 +971,8 @@
             const slTxt = e.soft != null ? (ph ? `SL ${signed(posGain(p, e.soft))}` : `Your stop ${fp(e.soft)} · ${signed(posGain(p, e.soft))}`) : '';
             const slY = e.soft != null ? Y(e.soft) + (up ? 12 : -12) : NaN, slW = slTxt ? cx.measureText(slTxt).width + 12 : 0;
             if (slTxt) pill(xb - 4, slY, slTxt, col.dn, true);
-            if (e.tp != null) pill(xb - 4, Y(e.tp) + (up ? -12 : 12), ph ? `TP ${signed(posGain(p, e.tp))}` : `Target ${fp(e.tp)} · ${signed(posGain(p, e.tp))}`, col.up, true);
+            const pk = posK(p, e), pkT = Number.isFinite(pk) ? ` · 1:${pk.toFixed(1)}` : '';
+            if (e.tp != null) pill(xb - 4, Y(e.tp) + (up ? -12 : 12), ph ? `TP ${signed(posGain(p, e.tp))}${pkT}` : `Target ${fp(e.tp)} · ${signed(posGain(p, e.tp))}${pkT}`, col.up, true);
             if (p.hard != null && !ph) {               // the protective stop's words: under / over its line, or beside your stop's pill when the two lines are close
                 cx.font = `600 10.5px "Segoe UI", system-ui, sans-serif`; cx.fillStyle = col.dn; cx.textAlign = 'right';
                 const ht = `protective ${fp(p.hard)}`, yh = Y(p.hard), hw = cx.measureText(ht).width;
@@ -814,6 +1028,7 @@
             cx.fillRect(Math.round(x - bw / 2), Math.min(y, mid), Math.max(1, Math.round(bw)), Math.max(1, Math.abs(y - mid)));
         }
         cx.globalAlpha = 1;
+        drawDivMacd(X, Y, L, R, MT, MB);
         cx.strokeStyle = col.amber; cx.lineWidth = 1.4; cx.beginPath();
         for (let i = i0; i <= i1; i++) { const x = X(i + 0.5), y = Y(macd.sig[i]); if (i === i0) cx.moveTo(x, y); else cx.lineTo(x, y); }
         cx.stroke();
@@ -1091,7 +1306,7 @@
         if (d.hit.kind === 'pos') {                     // your stop stays on the losing side of the price, the target on the winning side
             const ps = nmPos(d.hit.id);
             if (!ps || d.hit.part === 'open') return;
-            const q = quotes.get(sym), px = q ? q.price : bars[bars.length - 1].c, sell = ps.dir < 0, v = +price.toFixed(MK.get(sym).dp);
+            const q = qNow(), px = q ? q.price : bars[bars.length - 1].c, sell = ps.dir < 0, v = +price.toFixed(MK.get(sym).dp);
             if (!posEdit || posEdit.ticket !== ps.ticket) posEdit = { ticket: ps.ticket, soft: ps.soft, tp: ps.tp };
             if (d.hit.part === 'soft' && (sell ? v > px : v < px)) posEdit.soft = v;
             if (d.hit.part === 'tp' && (sell ? v < px : v > px)) posEdit.tp = v;
@@ -1167,7 +1382,8 @@
             return;
         }
         if (tool === 'alert') {
-            const q = quotes.get(sym), last = q ? q.price : bars[bars.length - 1].c;
+            if (rp && rp.ready) { rpAlert(price); setTool(null); return; }   // replay: the alert watches the replay price
+            const q = qNow(), last = q ? q.price : bars[bars.length - 1].c;
             const pr = +price.toFixed(m.dp);
             if (pr === +last.toFixed(m.dp)) { flashHint('That is the price now. Tap above or below it.'); return; }
             const a = { id: `${sym}-${Date.now()}`, sym, name: m.name, price: pr, dir: pr > last ? 1 : -1, dp: m.dp, t: Math.floor(nowS()), hit: null };
@@ -1213,6 +1429,13 @@
     const setK = (r, k) => { r.tp = r.entry + r.dir * k * Math.abs(r.entry - r.sl); };
     const bal = () => (nm.st && nm.st.balance > 0 ? nm.st.balance : NaN);
     const posGain = (p, v) => p.dir * (v - p.price_open) * p.volume;       // $ at that price (all ten pay $1 per 1.00 per lot): + made, − lost
+    /** An open trade's R:R from its entry: target distance ÷ stop distance. NaN when there is no target, or the stop or target is past the entry. */
+    function posK(p, e) {
+        const risk = e.soft != null ? p.dir * (p.price_open - e.soft) : NaN, gain = e.tp != null ? p.dir * (e.tp - p.price_open) : NaN;
+        return risk > 0 && gain > 0 ? gain / risk : NaN;
+    }
+    const kTxt = (k, d = 2) => (Number.isFinite(k) ? `1 : ${k.toFixed(d)}` : '');
+    const PK_BTNS = '<button data-a="pk1">1:1</button><button data-a="pk2">1:2</button><button data-a="pk3">1:3</button>';
     /** A number into a box, unless you are typing in it or it already says the same to the shown decimals. */
     function setIn(inp, v, prec, plain) {
         if (!inp || inp === document.activeElement) return;
@@ -1241,8 +1464,9 @@
             const px = pxNow(), touched = (e) => (e.soft == null && e.tp == null ? ''     // the chance each line is touched before the hour ends
                 : ` · touched by ${hhmm(hourEndS())}: ${e.soft != null ? `stop ${inTen(touchP(p.dir * (px - e.soft)))}` : ''}${e.soft != null && e.tp != null ? ', ' : ''}${e.tp != null ? `target ${inTen(touchP(p.dir * (e.tp - px)))}` : ''}`);
             if (!sel.edit) {
-                build(`pos|${p.ticket}`, '<span data-t></span><button class="trade" data-a="pedit">SL / TP</button><button class="del" data-a="close">Close trade</button>');
-                say(`${head} · your stop ${fp(posNow(p).soft)}${posNow(p).tp != null ? ` · target ${fp(posNow(p).tp)}` : ''}${touched(posNow(p))}`);
+                build(`pos|${p.ticket}`, `<span data-t></span><button class="trade" data-a="pedit" title="Change the R:R, your stop and the target">Edit R:R</button>${PK_BTNS}<button class="del" data-a="close">Close trade</button>`);
+                const k = posK(p, posNow(p));
+                say(`${head}${Number.isFinite(k) ? ` · R:R ${kTxt(k)}` : ''} · your stop ${fp(posNow(p).soft)}${posNow(p).tp != null ? ` · target ${fp(posNow(p).tp)}` : ''}${touched(posNow(p))}`);
             } else {
                 if (!posEdit || posEdit.ticket !== p.ticket) posEdit = { ticket: p.ticket, soft: p.soft, tp: p.tp, form: true };
                 posEdit.form = true;
@@ -1250,7 +1474,7 @@
                 build(`pos-edit|${p.ticket}|${rrMode}`, '<span data-t></span>'
                     + '<label>Stop<input type="number" step="any" inputmode="decimal" data-f="psl"></label>'
                     + '<label>Target<input type="number" step="any" inputmode="decimal" data-f="ptp" placeholder="none"></label>'
-                    + MSEG() + (rrMode === 'rr' ? qIn('pk', '1 :', '') : qIn('psp', 'Risk', '%') + qIn('pgp', 'Target', '%'))
+                    + MSEG() + (rrMode === 'rr' ? qIn('pk', '1 :', '') + PK_BTNS : qIn('psp', 'Risk', '%') + qIn('pgp', 'Target', '%'))
                     + '<button class="trade" data-a="adjust">Adjust</button><button data-a="pcancel">Cancel</button><span class="err" data-err></span>');
                 const at = (v, none) => { if (v == null) return none; const g = posGain(p, v); return `${signed(g)}${Number.isFinite(b) ? ` (${g < 0 ? "−" : "+"}${Math.abs(g / b * 100).toFixed(1)}%)` : ''}`; };
                 say(`${head} · at your stop ${at(e.soft, 'no stop')} · at the target ${at(e.tp, 'no target')}${touched(e)}`);
@@ -1345,6 +1569,14 @@
             if (act === 'close') closePos(sel.id);
             else if (act === 'pedit') { sel.edit = true; posEdit = null; renderSel(); }
             else if (act === 'pcancel') { sel.edit = false; renderSel(); }
+            else if (/^pk[123]$/.test(act)) {          // the target at 1:k from the entry; shown on the chart, sent only with Adjust
+                if (!sel.edit) { sel.edit = true; posEdit = null; renderSel(); }
+                const p = nmPos(sel.id), e2 = posEdit, k = Number(act[2]), dp = MK.get(sym).dp;
+                const risk = p && e2 && e2.soft != null ? p.dir * (p.price_open - e2.soft) : NaN;
+                const er = el('sel-bar').querySelector('[data-err]');
+                if (!(risk > 0)) { if (er) er.textContent = 'Your stop is at or past the entry, so there is no R:R: type the target instead.'; }
+                else { e2.tp = +(p.price_open + p.dir * k * risk).toFixed(dp); if (er) er.textContent = ''; renderSel(); }
+            }
             else if (act === 'adjust') adjustPos();
             dirty = true; return;
         }
@@ -1430,8 +1662,8 @@
     // dates: pick a day, or go back to now
     function renderHistory() {
         if (!view || !bars.length) return;
-        const tc = tOfIdx(view.right - view.n / 2), d = new Date(tc * 1000), back = !liveMode || view.right < bars.length - 3;
-        const txt = !liveMode ? `Viewing ${DOW[d.getUTCDay()]} ${d.getUTCDate()} ${MON[d.getUTCMonth()]} · Back to now ›` : 'Back to now ›';
+        const tc = tOfIdx(view.right - view.n / 2), d = new Date(tc * 1000), back = rp ? view.right < bars.length - 3 : !liveMode || view.right < bars.length - 3;
+        const txt = rp ? 'Back to the replay ›' : !liveMode ? `Viewing ${DOW[d.getUTCDay()]} ${d.getUTCDate()} ${MON[d.getUTCMonth()]} · Back to now ›` : 'Back to now ›';
         const chip = el('hist');
         if (chip.hidden === back || chip.textContent !== txt) { chip.hidden = !back; chip.textContent = txt; }
         const iso = d.toISOString().slice(0, 10), inp = el('date-in');
@@ -1455,7 +1687,7 @@
         flashHint(crossOn ? 'Crosshair on: touch and drag the chart to read any candle. Turn it off to pan again.' : 'Crosshair off. (Holding a finger still also shows it.)');
     });
     // show / hide each kind of drawing
-    const HIDE_KINDS = ['lines', 'fifty', 'rr', 'alerts'];
+    const HIDE_KINDS = ['struct', 'lines', 'fifty', 'rr', 'alerts'];
     function renderHide() {
         for (const b of document.querySelectorAll('#eye-menu [data-hide]')) { const off = !!hide[b.dataset.hide]; b.classList.toggle('off', off); b.querySelector('em').textContent = off ? 'Hidden' : 'Shown'; }
         el('eye-btn').classList.toggle('on', HIDE_KINDS.some((k) => hide[k]));
@@ -1475,8 +1707,8 @@
 
     function renderTf() {
         for (const b of document.querySelectorAll('#tf [data-tf]')) b.classList.toggle('on', Number(b.dataset.tf) === tf);
-        el('fit').querySelector('span').textContent = tf === TICK_TF ? '1h' : '4h';
-        el('fit').title = tf === TICK_TF ? 'Show the whole current hour' : 'Show the whole current 4h block';
+        el('fit').querySelector('span').textContent = isTick(tf) ? '1h' : '4h';
+        el('fit').title = isTick(tf) ? 'Show the whole current hour' : 'Show the whole current 4h block';
     }
     // the chart type: candles, or a line through the closes (like MT5's line chart)
     function renderCtype() {
@@ -1492,14 +1724,50 @@
     // ---------------------------------------------------------------- markets
     function setSym(s, opts) {
         if (!MK.has(s)) return;
+        if (rp && s !== sym) rpQuit();                      // another market ends the replay
         if (s !== sym) { sym = s; store.set('oo_sym', s); sel = null; posEdit = null; closeTicket(); setTool(null); renderSel(); view = null; bars = []; macd = null; yShift = 0; dirty = true; loadChart(opts || { fit: true }); }
         else if (opts) loadChart(opts);
         renderHeader(); for (const m of MARKETS) renderMarketRow(m.sym);
         if (isPhone()) setView('chart');
     }
+    // your flags on the market list: a colour, a note ("Waiting for sells"), and your own order of the markets.
+    // Tap the flag for the menu; drag the flag to move the market up or down. Kept on this device (oo_mkmark, oo_mkorder).
+    const FLAGS = { red: '#f23645', green: '#089981', blue: '#2962ff', orange: '#ff9800', purple: '#9c27b0' };
+    const FLAG_NAME = { red: 'Red', green: 'Green', blue: 'Blue', orange: 'Orange', purple: 'Purple' };
+    const NOTES = ['Waiting for sells', 'Waiting for buys', 'Watching'];
+    const FLAG_IC = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4"/><path class="fl" d="M5 4h13l-3 4.5 3 4.5H5z"/></svg>';
+    let mkMarks = store.get('oo_mkmark', {}); if (!mkMarks || typeof mkMarks !== 'object' || Array.isArray(mkMarks)) mkMarks = {};
+    let mkOrder = store.get('oo_mkorder', []); if (!Array.isArray(mkOrder)) mkOrder = [];
+    let mkMenu = null;                                     // the market whose flag menu is open
+    const markOf = (s) => { const k = mkMarks[s]; return k && (FLAGS[k.c] || k.note) ? k : null; };
+    function orderedMarkets() { const o = mkOrder.filter((s, i) => MK.has(s) && mkOrder.indexOf(s) === i); return [...o.map((s) => MK.get(s)), ...MARKETS.filter((m) => !o.includes(m.sym))]; }
+    function setMark(s, patch) {
+        const k = { ...(mkMarks[s] || {}), ...patch };
+        if (!FLAGS[k.c]) delete k.c;
+        if (!k.note) delete k.note;
+        if (k.c || k.note) mkMarks[s] = k; else delete mkMarks[s];
+        store.set('oo_mkmark', mkMarks);
+    }
+    function setOrder(list) { mkOrder = list; store.set('oo_mkorder', list); }
+    function menuHtml(s) {
+        const k = mkMarks[s] || {}, order = orderedMarkets(), i = order.findIndex((x) => x.sym === s), last = order.length - 1;
+        return `<div class="mk-menu" data-menu="${s}">`
+            + `<div class="mm-row">${Object.keys(FLAGS).map((c) => `<button class="sw${k.c === c ? ' on' : ''}" data-mc="${c}" style="--sw:${FLAGS[c]}" title="${FLAG_NAME[c]}" aria-label="${FLAG_NAME[c]} flag"></button>`).join('')}`
+            + `<button class="sw none${!FLAGS[k.c] ? ' on' : ''}" data-mc="" title="No flag" aria-label="No flag">×</button></div>`
+            + `<div class="mm-row">${NOTES.map((t) => `<button class="chip${k.note === t ? ' on' : ''}" data-mn="${t}">${t}</button>`).join('')}</div>`
+            + `<input class="mm-in" data-mtext maxlength="60" placeholder="Or type your own note…" value="${esc(k.note || '')}">`
+            + `<div class="mm-row"><button data-mo="top"${i <= 0 ? ' disabled' : ''}>Move to top</button><button data-mo="up"${i <= 0 ? ' disabled' : ''} aria-label="Move up">▲ Up</button><button data-mo="down"${i >= last ? ' disabled' : ''} aria-label="Move down">▼ Down</button>`
+            + `<button data-mo="clear"${markOf(s) ? '' : ' disabled'}>Clear</button><button class="done" data-mo="done">Done</button></div></div>`;
+    }
     function renderMarkets() {
-        el('mk-list').innerHTML = MARKETS.map((m) => `<button class="mk" data-sym="${m.sym}"><span><span class="nm">${esc(m.name)}</span> <span class="al" data-al></span><br><span class="sub">${esc(m.full)}</span></span>`
-            + `<span><span class="px" data-px>—</span><br><span class="ch" data-ch></span></span></button>`).join('');
+        el('mk-list').innerHTML = orderedMarkets().map((m) => {
+            const k = markOf(m.sym), c = k && FLAGS[k.c];
+            return `<div class="mk${c ? ' flagged' : ''}" data-sym="${m.sym}" role="button" tabindex="0"${c ? ` style="--fc:${c}"` : ''}>`
+                + `<button class="mk-flag${c ? ' on' : ''}${mkMenu === m.sym ? ' open' : ''}" data-flag="${m.sym}" title="Tap: flag and note · Drag: move ${esc(m.name)} up or down" aria-label="Flag, note and order for ${esc(m.name)}">${FLAG_IC}</button>`
+                + `<span><span class="nm">${esc(m.name)}</span> <span class="al" data-al></span><span class="${k && k.note ? 'note' : 'sub'}" data-sub>${esc(k && k.note ? k.note : m.full)}</span></span>`
+                + `<span><span class="px" data-px>—</span><br><span class="ch" data-ch></span></span></div>`
+                + (mkMenu === m.sym ? menuHtml(m.sym) : '');
+        }).join('');
         el('mk-count').textContent = `${MARKETS.length} markets`;
         for (const m of MARKETS) renderMarketRow(m.sym);
     }
@@ -1517,10 +1785,80 @@
         const n = alerts.filter((a) => a.sym === s && !a.hit).length;
         row.querySelector('[data-al]').innerHTML = n ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/></svg>${n}` : '';
     }
-    el('mk-list').addEventListener('click', (e) => { const b = e.target.closest('[data-sym]'); if (b) setSym(b.dataset.sym); });
+    el('mk-list').addEventListener('click', (e) => {
+        const mn = e.target.closest('[data-menu]');
+        if (mn) {                                      // the flag menu under a market
+            const s = mn.dataset.menu, b = e.target.closest('button');
+            if (!b || b.disabled) return;
+            const k = mkMarks[s] || {};
+            if (b.dataset.mc != null) setMark(s, { c: b.dataset.mc });
+            else if (b.dataset.mn) {                   // a note: tap it again to take it off; it brings its colour if there is none yet
+                const t = b.dataset.mn, off = k.note === t;
+                setMark(s, { note: off ? '' : t, ...(!off && !FLAGS[k.c] && t === 'Waiting for sells' ? { c: 'red' } : {}), ...(!off && !FLAGS[k.c] && t === 'Waiting for buys' ? { c: 'green' } : {}) });
+            } else if (b.dataset.mo) {
+                const mo = b.dataset.mo, list = orderedMarkets().map((m) => m.sym), i = list.indexOf(s);
+                if (mo === 'done') mkMenu = null;
+                else if (mo === 'clear') setMark(s, { c: '', note: '' });
+                else {
+                    list.splice(i, 1);
+                    list.splice(mo === 'top' ? 0 : mo === 'up' ? Math.max(0, i - 1) : Math.min(list.length, i + 1), 0, s);
+                    setOrder(list);
+                }
+            }
+            renderMarkets(); renderHeader(); return;
+        }
+        if (e.target.closest('[data-flag]')) return;    // the flag: a tap opens its menu, a drag moves the market (pointer events below)
+        const b = e.target.closest('[data-sym]'); if (b) setSym(b.dataset.sym);
+    });
+    el('mk-list').addEventListener('keydown', (e) => {
+        if (e.target.matches('[data-mtext]')) { if (e.key === 'Enter' || e.key === 'Escape') { mkMenu = null; renderMarkets(); } return; }
+        if (e.key === 'Enter' && e.target.matches('.mk[data-sym]')) setSym(e.target.dataset.sym);
+    });
+    el('mk-list').addEventListener('input', (e) => {      // your own note: saved as you type, the row shows it straight away
+        if (!e.target.matches('[data-mtext]')) return;
+        const s = e.target.closest('[data-menu]').dataset.menu, t = e.target.value.trim(), m = MK.get(s);
+        setMark(s, { note: t });
+        const sub = el('mk-list').querySelector(`.mk[data-sym="${s}"] [data-sub]`);
+        if (sub) { sub.className = t ? 'note' : 'sub'; sub.textContent = t || m.full; }
+        for (const c of e.target.closest('[data-menu]').querySelectorAll('[data-mn]')) c.classList.toggle('on', c.dataset.mn === t);
+        renderHeader();
+    });
+    // the flag as a handle: tap = the menu; press and drag = move the market up or down the list
+    let mkDrag = null;
+    el('mk-list').addEventListener('pointerdown', (e) => {
+        const f = e.target.closest('[data-flag]');
+        if (!f || (e.pointerType === 'mouse' && e.button !== 0)) return;
+        e.preventDefault();
+        mkDrag = { s: f.dataset.flag, row: f.closest('.mk'), y: e.clientY, id: e.pointerId, moved: false };
+    });
+    window.addEventListener('pointermove', (e) => {
+        const d = mkDrag;
+        if (!d || e.pointerId !== d.id) return;
+        if (!d.moved) {
+            if (Math.abs(e.clientY - d.y) < 7) return;
+            d.moved = true; d.row.classList.add('dragging');
+            const mn = el('mk-list').querySelector('.mk-menu'); if (mn) { mn.remove(); mkMenu = null; }
+        }
+        e.preventDefault();
+        const list = el('mk-list'), next = [...list.querySelectorAll('.mk')].find((r) => r !== d.row && (() => { const b = r.getBoundingClientRect(); return b.top + b.height / 2 > e.clientY; })());
+        if (next ? d.row.nextElementSibling !== next : list.lastElementChild !== d.row) list.insertBefore(d.row, next || null);
+    }, { passive: false });
+    const mkDrop = (e) => {
+        const d = mkDrag;
+        if (!d || e.pointerId !== d.id) return;
+        mkDrag = null;
+        if (d.moved) { setOrder([...el('mk-list').querySelectorAll('.mk')].map((r) => r.dataset.sym)); renderMarkets(); }
+        else if (e.type === 'pointerup') { mkMenu = mkMenu === d.s ? null : d.s; setTimeout(renderMarkets, 0); }   // after the click, so the tap lands on the flag
+        else renderMarkets();
+    };
+    window.addEventListener('pointerup', mkDrop);
+    window.addEventListener('pointercancel', mkDrop);
     function renderHeader() {
-        const m = MK.get(sym), q = quotes.get(sym);
+        const m = MK.get(sym), q = qNow();
         el('mkt-name').textContent = m.name;
+        const k = markOf(sym), fl = el('mkt-flag'), fc = k && FLAGS[k.c];
+        fl.hidden = !fc; if (fc) { fl.style.color = fc; if (!fl.firstChild) fl.innerHTML = FLAG_IC; }
+        el('mkt-pick').title = k && k.note ? `${m.name}: ${k.note}` : '';
         const p = el('mkt-price');
         p.textContent = q ? q.price.toFixed(m.dp) : '—';
         p.className = `mkt-price ${q && q.hourOpen ? (q.price >= q.hourOpen ? 'up' : 'dn') : ''}`;
@@ -1531,6 +1869,7 @@
     const readAlerts = () => { const a = store.get(ALERT_KEY, []); return Array.isArray(a) ? a : []; };
     function writeAlerts(a) { store.set(ALERT_KEY, a); }
     function addAlert(price) {
+        if (rp && rp.ready) return rpAlert(price);          // replay: the alert belongs to the replay and watches the replay price
         const m = MK.get(sym), q = quotes.get(sym), last = q ? q.price : bars[bars.length - 1].c, pr = +price.toFixed(m.dp);
         if (pr === +last.toFixed(m.dp)) { flashHint('That is the price now.'); return null; }
         const a = { id: `${sym}-${Date.now()}`, sym, name: m.name, price: pr, dir: pr > last ? 1 : -1, dp: m.dp, t: Math.floor(nowS()), hit: null };
@@ -1754,8 +2093,9 @@
     // only your stop and target, typed in the ticket or dragged as two lines on the chart.
     const QUICK = 'quick';
     let quick = null;                                      // a Buy / Sell trade being set up: { id, dir, sl, tp, risk, entry = the price now }
-    const pxNow = () => { const q = quotes.get(sym); return q ? q.price : bars.length ? bars[bars.length - 1].c : NaN; };
+    const pxNow = () => { const q = qNow(); return q ? q.price : bars.length ? bars[bars.length - 1].c : NaN; };
     function openQuick(dir) {
+        if (rp) { rpOpen(dir); return; }                    // replay: a practice trade on paper, never the ticket
         if (ticket && ticket.rrId === QUICK && quick) { if (quick.dir !== dir) flipQuick(); return; }
         const px = pxNow();
         if (!Number.isFinite(px)) { flashHint('Wait for the price, then try again.'); return; }
@@ -1926,7 +2266,7 @@
         } catch (err) { flashHint(`Not moved: ${err.message}`); }
         posEdit = null; dirty = true; renderSel(); pollBridge();
     }
-    // SL / TP on an open trade: type (or drag) your stop and target, by price, by R:R or by % of the balance, then Adjust
+    // Edit R:R on an open trade: type (or drag) your stop and target, by price, by R:R (1:1 / 1:2 / 1:3) or by % of the balance, then Adjust
     let adjustBusy = false;
     async function adjustPos() {
         const bar = el('sel-bar'), er = bar.querySelector('[data-err]'), p = sel && nmPos(sel.id), e = posEdit;
@@ -1990,9 +2330,9 @@
             const m = MK.get(p.sym) || { name: p.name, dp: p.digits ?? 2 }, f = (v) => (v == null ? '—' : Number(v).toFixed(m.dp));
             const kind = open && nm.st && !nm.st.demo ? 'LIVE trade' : 'Chart trade';
             return `<div class="row nm" data-pos="${p.ticket}" data-sym="${esc(p.sym)}"><span class="ic ${p.dir > 0 ? 'up' : 'dn'}">${arrow(p.dir)}</span><span><b>${esc(m.name)} ${p.dir > 0 ? 'Buy' : 'Sell'} ${p.volume} lots</b>`
-                + (open ? `<small>${kind} · in ${f(p.price_open)} · your stop ${f(p.soft)} · protective ${f(p.hard)}${p.tp ? ` · target ${f(p.tp)}` : ''}</small><small>${dayHHMM(p.time)} UTC · #${p.ticket}</small>`
+                + (open ? `<small>${kind} · in ${f(p.price_open)} · your stop ${f(p.soft)} · protective ${f(p.hard)}${p.tp ? ` · target ${f(p.tp)}` : ''}${Number.isFinite(posK(p, p)) ? ` · R:R ${kTxt(posK(p, p))}` : ''}</small><small>${dayHHMM(p.time)} UTC · #${p.ticket}</small>`
                     : `<small>Chart trade · in ${f(p.price_open)} → out ${f(p.price_close)} · ${esc(p.why)}</small><small>${dayHHMM(p.time)} → ${dayHHMM(p.time_close)} UTC</small>`)
-                + `</span><span class="rt"><span class="pl ${p.profit >= 0 ? 'up' : 'dn'}">${signed(p.profit)}</span>${open ? `<button class="mini" data-edit="${p.ticket}">SL / TP</button><button class="mini dn" data-close="${p.ticket}">Close</button>` : ''}</span></div>`;
+                + `</span><span class="rt"><span class="pl ${p.profit >= 0 ? 'up' : 'dn'}">${signed(p.profit)}</span>${open ? `<button class="mini" data-edit="${p.ticket}" title="Change the R:R, your stop and the target">Edit R:R</button><button class="mini dn" data-close="${p.ticket}">Close</button>` : ''}</span></div>`;
         });
         const S = store.get('scanner_v1', null);
         const list = S ? [...(S.trades || []).map((t) => ({ ...t, src: 'Scanner paper' })), ...((S.mt5 && S.mt5.trades) || []).map((t) => ({ ...t, src: 'Scanner MT5 demo' }))] : [];
@@ -2050,6 +2390,7 @@
     }
     let suUnseen = 0, suNote = '';
     function setupAlert(ev) {
+        if (suView !== 'cross') return;                       // the MACD crosses are off the Setup tab: they do not ring
         const m = ev.m, tfn = setup.TFN[ev.G], end = hhmm(setup.hourOf(setup.nowS()) + 3600), mk = MK.get(m.sym);
         let title, body = '', icon, snd = null, t;
         if (ev.type === 'cross' || ev.type === 'early') {
@@ -2072,7 +2413,7 @@
     }
     function renderSuBadge() {
         const n = setup ? setup.pick(setup.ranked()).length : 0;
-        el('su-n').textContent = n ? String(n) : '';
+        if (suView === 'cross') el('su-n').textContent = n ? String(n) : '';
         const b = el('su-dot'); if (b) b.hidden = !suUnseen;
         const w = el('wide-dot'); if (w) w.hidden = !(suUnseen && !panes.r && !isPhone());   // a setup rang while the panel was hidden
     }
@@ -2080,6 +2421,13 @@
     function renderSetupForm() {
         if (!setup) { el('su-form').innerHTML = '<p class="empty">setup.js did not load.</p>'; return; }
         const S = setup.S, opt = (list, v) => list.map(([k, t]) => `<option value="${k}"${v === k ? ' selected' : ''}>${t}</option>`).join('');
+        if (suView !== 'cross') {
+            el('su-form').innerHTML = `<div class="su-mk">${setup.LIST.map(([s, name]) => `<label class="chip${S.off.includes(s) ? '' : ' on'}"><input type="checkbox" data-sumk="${s}"${S.off.includes(s) ? '' : ' checked'}> ${esc(name)}</label>`).join('')}</div>`
+                + `<div class="su-checks"><label><input type="checkbox" data-sub="sound"${S.sound ? ' checked' : ''}> Sound</label><label><input type="checkbox" data-sub="tg"${S.tg ? ' checked' : ''}> Telegram</label></div>`
+                + `<label class="su-f"><span>Smallest swing</span><select data-swmult>${[5, 10, 15, 20, 30, 50, 80].map((v) => `<option value="${v}"${finder && finder.mult === v ? ' selected' : ''}>${v} × the spread</option>`).join('')}</select></label>`
+                + '<div class="su-test"><button type="button" data-sutest>Test alert</button><span id="su-reach"></span></div>';
+            checkReach(); return;
+        }
         el('su-form').innerHTML = `<div class="su-f"><span>Candle</span><span class="seg small su-seg">${setup.TFS.map((g) => `<button type="button" data-sug="${g}" class="${g === setup.G ? 'on' : ''}">${setup.TFN[g]}</button>`).join('')}</span></div>`
             + `<label class="su-f"><span>Ring for</span><select data-sus="top">${opt([[1, 'Top 1'], [3, 'Top 3'], [5, 'Top 5'], [10, 'All that pass']], S.top)}</select></label>`
             + `<label class="su-f"><span>Chance at least</span><select data-sus="min">${opt([[0, 'any'], [30, '30%'], [50, '50%'], [70, '70%']], S.min)}</select></label>`
@@ -2098,7 +2446,7 @@
         if (e.target.closest('[data-sutest]')) {
             unlockSound();
             setTimeout(() => {
-                const t = 'Test: Setup alerts reach you', b = `Watching ${setup.watched().length} markets on ${setup.TFN[setup.G]} candles.`;
+                const t = 'Test: Setup alerts reach you', b = `Watching ${setup.watched().length} markets on 30s candles.`;
                 if (setup.S.sound) chime(false);
                 notify(t, b, 'setup-test');
                 if (setup.S.tg) bridgeCall('/tg/send', { text: `🔔 ${t}\n${b}` }).catch(() => { suNote = 'Telegram: the bridge refused or is not running.'; suDirty = true; });
@@ -2190,7 +2538,7 @@
         if (el('su-log')._h !== log) { el('su-log').innerHTML = log; el('su-log')._h = log; }
         renderSuBadge();
     }
-    setInterval(() => { if (setup) renderSetup(); }, 1000);
+    setInterval(() => { if (setup && suView === 'cross') renderSetup(); }, 1000);
     /** Tap a setup: that market on the chart, on the setup's candle. */
     function showSetup(s) {
         if (!setup || !MK.has(s)) return;
@@ -2202,6 +2550,94 @@
         dirty = true;
     }
     for (const id of ['su-top', 'su-all']) el(id).addEventListener('click', (e) => { const b = e.target.closest('[data-su]'); if (b) showSetup(b.dataset.su); });
+
+
+    // ---------------------------------------------------------------- Setup: the swing reader (marks.js), his rule of 14 Dec
+    // Swing from the last turn; a 30s close back past its 25% with the MACD agreeing = entry; stop at the swing's end, target 1:1.7.
+    // It flags in the list. Nothing rings, pops up or goes to Telegram: you look and place the trade.
+    const hms = (t) => new Date(t * 1000).toISOString().slice(11, 19);
+    const lowHigh = (low) => (low ? 'low' : 'high');
+    const bs = (side) => (side > 0 ? 'BUY' : 'SELL');
+    function finderAlert(ev) {
+        const m = ev.m, s = ev.s, mk = MK.get(m.sym), T = s.tr;
+        let title, icon;
+        if (ev.type === 'entry') { title = `${m.name}: ${bs(T.side)} at ${fp(T.price, mk)} – stop ${fp(T.stop, mk)}, target ${fp(T.tp, mk)}`; icon = T.side > 0 ? '▲' : '▼'; }
+        else if (ev.type === 'amber') { title = `${m.name}: amber – past the 25% (${fp(s.p25, mk)}), waiting for the MACD`; icon = '●'; }
+        else if (ev.type === 'target') { title = `${m.name}: the ${bs(T.side).toLowerCase()} reached its target ${fp(T.tp, mk)}`; icon = '✓'; }
+        else { title = `${m.name}: the ${bs(T.side).toLowerCase()} hit its stop ${fp(T.stop, mk)}`; icon = '✕'; }
+        fdLog.unshift({ at: nowSec(), sym: m.sym, icon, title }); fdLog = fdLog.slice(0, 20);
+        fdDirty = true;
+    }
+    function renderFinder() {
+        fdDirty = false;
+        if (!finder) { el('fd-head').textContent = 'marks.js did not load.'; return; }
+        const rows = finder.rows(), W = finder.watched().length, TOP = { entry: 1, ride: 1, amber: 1 };
+        const top = rows.filter((m) => m.sig && TOP[m.sig.state]);
+        const head = `<span class="eng-t"><b>Swing 25% + MACD · 30s</b><span>${finder.loaded() ? `watching ${W} markets` : `loading the markets… ${finder.loadedN()} of ${W}`} · ${hms(Math.floor(finder.nowS()))} UTC${finder.note ? ` · ${esc(finder.note)}` : ''}</span></span>`;
+        if (el('fd-head')._h !== head) { el('fd-head').innerHTML = head; el('fd-head')._h = head; }
+        el('fd-top-h').textContent = top.length ? `Flagged now (${top.length})` : 'Flagged now';
+        const swTxt = (s, mk) => `swing ${s.fall ? 'down' : 'up'} from ${fp(s.turnP, mk)} to ${fp(s.extP, mk)} · ${Math.round(s.legSp)} spreads`;
+        const macdTxt = (s) => `MACD bar ${s.macdNow > 0 ? 'above' : 'below'} zero, ${s.macdShrink ? 'shrinking' : 'growing'}`;
+        syncList(el('fd-top'), top.map((m) => {
+            const s = m.sig, mk = MK.get(m.sym), cur = m.sym === sym ? ' cur' : '', T = s.tr;
+            if (s.state === 'amber') return { k: m.sym, cls: `su-card am${cur}`,
+                html: `<span class="su-l"><b>${esc(m.name)}</b><em>● Possible ${lowHigh(s.fall)} · wait for the MACD</em>`
+                    + `<small>30s closed past the 25% at ${hms(s.amberT + 30)} · ${macdTxt(s)}, not agreeing yet</small></span>`
+                    + `<span class="su-r"><b>AMBER</b><small>25% crossed</small></span>`
+                    + `<small class="su-px">${swTxt(s, mk)} · 25% ${fp(s.p25, mk)} · price ${fp(s.price, mk)}</small>` };
+            const up = T.side > 0;
+            return { k: m.sym, cls: `su-card ${up ? 'up' : 'dn'}${cur}`,
+                html: `<span class="su-l"><b>${esc(m.name)}</b><em>${up ? '▲ BUY' : '▼ SELL'} · ${s.state === 'entry' ? '25% crossed, MACD agrees' : `in since ${hms(T.t + 30)}`}</em>`
+                    + `<small>${s.state === 'entry' ? `30s close at ${hms(T.t + 30)} · ` : ''}${macdTxt(s)}</small></span>`
+                    + `<span class="su-r"><b>${up ? 'GREEN' : 'RED'}</b><small>${s.state === 'entry' ? 'entry' : 'riding'}</small></span>`
+                    + `<small class="su-px">In at ${fp(T.price, mk)} · stop ${fp(T.stop, mk)} · target ${fp(T.tp, mk)} (1:${finder.RR})${s.ok ? ` · turns against you past ${fp(s.p25, mk)}` : ''} · price ${fp(s.price, mk)}</small>` };
+        }), !W ? 'No markets ticked: tick at least one in Setup settings.' : !finder.loaded() && !top.length ? 'Loading the markets…' : 'Nothing flagged right now. A market shows here when a 30s candle closes back past the 25% of its swing.');
+        el('fd-all-h').textContent = `All ${W} markets`;
+        syncList(el('fd-all'), rows.map((m) => {
+            const s = m.sig, mk = MK.get(m.sym);
+            let st = 'loading…', flag = '';
+            if (m.ready && !s) st = 'no swing yet';
+            else if (s) {
+                const T = s.tr;
+                if (s.state === 'entry') { st = `${bs(T.side)} · 25% crossed, MACD agrees ${hms(T.t + 30)}`; flag = T.side > 0 ? 'up' : 'dn'; }
+                else if (s.state === 'ride') { st = `in the ${bs(T.side).toLowerCase()} since ${hms(T.t + 30)}`; flag = T.side > 0 ? 'up' : 'dn'; }
+                else if (s.state === 'amber') { st = `possible ${lowHigh(s.fall)} · 25% crossed ${hms(s.amberT + 30)}, waiting for the MACD`; flag = 'am'; }
+                else if (s.state === 'target') st = `the ${bs(T.side).toLowerCase()} reached its target ${hms(T.doneT + 30)}`;
+                else if (s.state === 'failed') st = `the ${bs(T.side).toLowerCase()} hit its stop ${hms(T.doneT + 30)}`;
+                else if (s.state === 'small') st = `${swTxt(s, mk)} · too small (needs more than ${finder.mult} spreads)`;
+                else st = swTxt(s, mk);
+            }
+            return { k: m.sym, cls: `su-line${flag ? '' : ' off'}${m.sym === sym ? ' cur' : ''}`,
+                html: `<b>${esc(m.name)}</b><small>${flag ? `<span class="${flag}">${esc(st)}</span>` : esc(st)}</small>`
+                    + `<span class="su-ch">${s && s.ok ? `<b>${Math.max(0, Math.round(s.back * 100))}%</b> back` : ''}</span>` };
+        }), 'Loading the markets…');
+        const log = fdLog.length ? fdLog.map((a) => `<div class="su-log"><span>${a.icon}</span><span>${esc(a.title)}<small>${hms(a.at)} UTC</small></span></div>`).join('') : '<p class="empty">Nothing yet.</p>';
+        if (el('fd-log')._h !== log) { el('fd-log').innerHTML = log; el('fd-log')._h = log; }
+        el('su-n').textContent = '';
+    }
+    el('su-form').addEventListener('change', (e) => {         // the smallest swing that counts, in spreads
+        const x = e.target.closest('[data-swmult]');
+        if (!x || !finder) return;
+        const v = Math.max(1, +x.value || 20); store.set('oo_swmult2', v); finder.setMult(v); fdDirty = true; dirty = true;
+    });
+    setInterval(() => { if (finder && suView === 'marks') renderFinder(); }, 1000);
+    /** Tap a market: it opens on the 30 s chart. */
+    function showMark(s) {
+        if (!MK.has(s)) return;
+        const tfCh = tf !== TICK_TF;
+        if (tfCh) { tf = TICK_TF; store.set('oo_tf', tf); renderTf(); }
+        if (s !== sym) setSym(s);
+        else { if (tfCh) { bars = []; loadChart({ fit: true }); } if (isPhone()) setView('chart'); }
+        flashHint(`${MK.get(s).name} on 30s.`);
+        dirty = true;
+    }
+    for (const id of ['fd-top', 'fd-all']) el(id).addEventListener('click', (e) => { const b = e.target.closest('[data-su]'); if (b) showMark(b.dataset.su); });
+    function renderSuView() {
+        for (const b of el('su-view').querySelectorAll('[data-suv]')) b.classList.toggle('on', b.dataset.suv === suView);
+        el('su-marks').hidden = suView !== 'marks'; el('su-cross').hidden = suView !== 'cross';
+        if (suView === 'marks') renderFinder(); else renderSetup();
+    }
+    el('su-view').addEventListener('click', (e) => { const b = e.target.closest('[data-suv]'); if (!b) return; suView = b.dataset.suv === 'cross' ? 'cross' : 'marks'; store.set('oo_suview', suView); renderSuView(); });
 
     // ---------------------------------------------------------------- views (phone: one at a time) and the side tabs
     const isPhone = () => window.matchMedia('(max-width: 1023px)').matches;
@@ -2215,7 +2651,7 @@
         for (const b of document.querySelectorAll('#side-tabs [data-side]')) b.classList.toggle('on', b.dataset.side === t);
         el('p-alerts').hidden = t !== 'alerts'; el('p-trades').hidden = t !== 'trades'; el('p-setup').hidden = t !== 'setup';
         if (t === 'trades') renderTrades();
-        if (t === 'setup') { suUnseen = 0; renderSetup(); }
+        if (t === 'setup') { suUnseen = 0; renderSuView(); }
     }
     function openSide(t) { if (isPhone()) setView(t); else { if (!panes.r) setPanes(panes.l, true); setSideTab(t); } }
     el('bottom').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); });
@@ -2258,7 +2694,394 @@
     window.addEventListener('keydown', (e) => { if (e.target.closest && e.target.closest('input')) return; if (e.key === 'Escape') { setTool(null); sel = null; measure = null; closeTicket(); renderSel(); dirty = true; } if ((e.key === 'Delete' || e.key === 'Backspace') && sel && e.target === document.body) el('sel-bar').querySelector('[data-a="del"]')?.click(); });
     alerts = readAlerts();
     renderTheme(); renderTf(); renderCtype(); renderMagnet(); renderCross(); renderHide(); renderMarkets(); renderHeader(); renderAlerts(); renderBell(); renderNotify(); renderTrades();
-    renderNmStatus(); renderNmSettings(); renderSetupForm(); setSideTab('setup'); renderPanes();
+    renderNmStatus(); renderNmSettings(); renderSetupForm(); setSideTab('setup'); renderPanes(); if (finder) finder.start();
+    // ---------------------------------------------------------------- REPLAY (1.31.0)
+    // Pick a start: the 4 hours before it are fetched (so the swings are already there), the chart goes back to the start and
+    // the ticks play forward for as long as you like; more prices load as it runs, up to the present. Step back, or go back
+    // with the left arrow, to look at a stretch again. The swings, the 25% / 50% and the X marks come from the same rule as
+    // live (marks.js readLive), reading only what has played so far. Buy / Sell open a PRACTICE trade at the replay price:
+    // paper only, nothing is ever sent to MT5. It is sized from the practice balance and the risk %, its stop and target can
+    // be dragged on the chart, and every trade is recorded with what the chart showed at the entry (oo_rptrades) for export.
+    const RP_WARM = 4 * H1, RP_KEY = 'oo_rptrades', NM = window.NightMarks;
+    const RP_MINLOT = { R_50: 4, R_100: 1, '1HZ100V': 1, R_10: 0.5, R_25: 0.5, '1HZ10V': 0.5, '1HZ75V': 0.05, R_75: 0.01, '1HZ25V': 0.005, '1HZ50V': 0.005 };   // MT5, 16 Nov; $1 a point a lot
+    let rpTrades = store.get(RP_KEY, []); if (!Array.isArray(rpTrades)) rpTrades = [];
+    let rpAcct = store.get('oo_rpacct', null); if (!rpAcct || !(rpAcct.bal > 0) || !(rpAcct.risk > 0)) rpAcct = { bal: 50, risk: 10 };
+    if (!(rpAcct.rr > 0)) rpAcct.rr = 1.7;                // the reward for 1 of risk: sets the first target of a practice trade
+    let rpDrag = null;
+    const rpStamp = (t) => new Date(t * 1000).toISOString().slice(0, 19).replace('T', ' ');
+    const rpSpread = (s) => (NM && NM.SPREAD[s]) || 0;
+    const r2 = (v) => Math.round(v * 100) / 100, r4 = (v) => Math.round(v * 10000) / 10000;
+
+    async function rpFetch(s, a, z) {                           // backwards from z to a
+        const sec = tickSec(s);
+        let end = Math.floor(z), T = [], P = [];
+        for (let k = 0; k < 40; k++) {
+            const h = (await sock.send({ ticks_history: s, style: 'ticks', start: Math.max(Math.floor(a), end - 2 * TICK_PAGE * sec), end: String(end), count: TICK_PAGE })).history || {};
+            const t = h.times || [], p = h.prices || [];
+            if (!t.length) break;
+            T = t.concat(T); P = p.concat(P); end = +t[0] - 1;
+            if (end <= a) break;
+        }
+        return { T: T.map(Number), P: P.map(Number) };
+    }
+    /** More prices ahead of the replay clock, a page at a time, until about an hour is waiting or the present is reached. */
+    async function rpMore() {
+        const r = rp;
+        if (!r || r.more || r.atEnd || r.loadedTo - r.clock > 2400 || !sock || !sock.isOpen) return;
+        r.more = true;
+        try {
+            const win = 1900 * tickSec(r.sym);
+            for (let k = 0; k < 4 && rp === r; k++) {
+                const s0 = r.loadedTo + 1, lim = Math.floor(nowS()) - 3;
+                if (s0 >= lim) { r.atEnd = true; break; }
+                const e = Math.min(s0 + win, lim);
+                const h = (await sock.send({ ticks_history: r.sym, style: 'ticks', start: s0, end: String(e), count: TICK_PAGE })).history || {};
+                if (rp !== r) return;
+                const t = h.times || [], p = h.prices || [];
+                let last = r.T.length ? r.T[r.T.length - 1] : 0;
+                for (let j = 0; j < t.length; j++) { const tt = +t[j], pp = +p[j]; if (tt > last && tt <= e && Number.isFinite(pp)) { r.T.push(tt); r.P.push(pp); last = tt; } }
+                r.loadedTo = e;
+                if (e >= lim) { r.atEnd = true; break; }
+            }
+        } catch { /* tried again on the next step */ } finally { r.more = false; }
+    }
+    async function rpStart(a) {
+        if (!sock || !sock.isOpen) { flashHint('Not connected yet. Try again in a moment.'); return; }
+        if (!(a < nowS() - 120)) { flashHint('That time has not happened yet. Pick an earlier start.'); return; }
+        rpQuit();
+        if (!isTick(tf) && tf !== 60) { tf = TICK_TF; store.set('oo_tf', tf); renderTf(); }
+        const seq = ++loadSeq, s = sym;
+        if (chartStop) { try { chartStop(); } catch { /* closed */ } chartStop = null; }
+        closeTicket(); sel = null; renderSel();
+        el('loading').hidden = false; el('loading').textContent = 'Loading the replay…';
+        try {
+            const d = await rpFetch(s, a - RP_WARM, a);
+            if (seq !== loadSeq || s !== sym) return;
+            if (d.T.length < 300) { flashHint('No prices for that time. Pick another start.'); loadChart({ fit: true }); return; }
+            rp = { sym: s, a, T: d.T, P: d.P, i: 0, clock: a, maxSeen: a, loadedTo: Math.floor(a), more: false, atEnd: false, playing: false, speed: Number(store.get('oo_rpspeed', 20)) || 20,
+                b10: [], b30: [], b60: [], sig: null, price: NaN, tickT: 0, open: null, ready: false, lastReal: 0, alerts: [], sess: `${s}-${Math.floor(a)}-${Date.now().toString(36)}` };
+            rpFeed(a, true); rpSig();
+            rp.ready = true; liveMode = false;
+            rpShow(); rpMore();
+            el('loading').hidden = true; renderReplay(true); renderHeader();
+            flashHint('Replay ready. Play, or the arrow keys: right = one candle on, left = one back, space = play / pause.');
+        } catch (err) {
+            if (seq !== loadSeq) return;
+            flashHint(`Could not load the replay: ${err.message}`); rp = null; loadChart({ fit: true }); renderReplay();
+        }
+    }
+    /** Every tick up to that time goes into the replay's candles. Unless quiet (the warm-up, going back) an open practice trade
+     *  and the replay alerts are checked on each one; an alert reached stops the feed there and returns that time. */
+    function rpFeed(until, quiet) {
+        const T = rp.T, P = rp.P;
+        while (rp.i < T.length && T[rp.i] <= until) {
+            const t = T[rp.i], p = P[rp.i]; rp.i++;
+            if (!Number.isFinite(t) || !Number.isFinite(p)) continue;
+            addTick(rp.b10, t, p, 10); addTick(rp.b30, t, p, TICK_TF); addTick(rp.b60, t, p, 60);
+            const prev = rp.price; rp.price = p; rp.tickT = t;
+            if (quiet) continue;
+            if (rp.open) rpCheck(t, p);
+            if (rp.alerts.length && Number.isFinite(prev)) {
+                const hit = rp.alerts.find((a) => (a.dir > 0 ? p >= a.price : p <= a.price));
+                if (hit) { rp.alerts = rp.alerts.filter((a) => a !== hit); rp.playing = false; chime(); flashHint(`Replay alert reached: ${fp(hit.price)} at ${rpStamp(t).slice(11)} UTC. The replay is paused.`, true); return t; }
+            }
+        }
+        return null;
+    }
+    function rpSig() {                                          // the rule on the closed 30 s candles played so far
+        rp.sig = NM && rp.b30.length > 2 ? NM.readLive(rp.sym, rp.b30.slice(0, -1).slice(-1500), rpSpread(rp.sym), finder ? finder.mult : 20) : null;
+    }
+    const rpList = () => (tf === 10 ? rp.b10 : tf === TICK_TF ? rp.b30 : rp.b60);
+    function rpShow() {
+        bars = rpList(); noOlder = true; computeMacd();
+        view = { n: 170, right: bars.length + 45 }; clampView(); dirty = true;
+    }
+    function rpAdvance(to) {
+        if (!rp || !rp.ready) return;
+        rpMore();
+        const lim = rp.loadedTo;
+        if (to > lim) {
+            to = lim;
+            if (rp.atEnd) { if (rp.playing) flashHint('The replay reached the present.'); rp.playing = false; }
+        }
+        if (to <= rp.clock) { renderReplay(); return; }
+        const list = rpList(), n0 = list.length, s0 = rp.b30.length, atRight = view && view.right >= n0 - 0.5;
+        const stopped = rpFeed(to);
+        rp.clock = stopped === null ? to : stopped; rp.maxSeen = Math.max(rp.maxSeen, rp.clock);
+        if (bars !== list) bars = list;
+        if (list.length > n0 && atRight) view.right += list.length - n0;
+        if (rp.b30.length !== s0 || !rp.sig) rpSig();
+        computeMacd(); dirty = true; renderReplay();
+    }
+    /** Back to an earlier moment of this replay: the candles are rebuilt up to it. A practice trade opened after that moment is
+     *  taken off; one still open, and any trade opened before the replay is back where it had got to, is marked "after rewind". */
+    function rpSeek(to) {
+        if (!rp || !rp.ready) return;
+        to = Math.max(rp.a, Math.min(to, rp.clock));
+        if (to >= rp.clock) return;
+        rp.playing = false;
+        const n0 = rpList().length;
+        rp.i = 0; rp.b10 = []; rp.b30 = []; rp.b60 = []; rp.price = NaN;
+        rpFeed(to, true); rp.clock = to;
+        if (rp.open) {
+            if (rp.open.t > to) { rp.open = null; flashHint('You went back to before that practice trade: it is taken off, nothing is recorded.'); }
+            else rp.open.rew = true;
+        }
+        bars = rpList(); if (view) view.right += bars.length - n0;
+        rpSig(); computeMacd(); dirty = true; renderReplay(true);
+    }
+    const rpStepOn = (k = 1) => { if (!rp) return; rp.playing = false; rpAdvance(Math.floor(rp.clock / tf) * tf + k * tf); if (rp.clock >= rp.loadedTo && !rp.atEnd) flashHint('Loading more prices…'); };
+    const rpStepBack = (k = 1) => { if (!rp) return; rpSeek((rp.clock % tf === 0 ? rp.clock : Math.floor(rp.clock / tf) * tf + tf) - k * tf); };
+    const rpToggle = () => { if (!rp) return; rp.playing = !rp.playing; rp.lastReal = performance.now(); renderReplay(); };
+    setInterval(() => {
+        if (!rp || !rp.ready || !rp.playing) return;
+        const now = performance.now(), dt = Math.min(0.5, (now - rp.lastReal) / 1000);
+        rp.lastReal = now; rpAdvance(rp.clock + dt * rp.speed);
+    }, 50);
+    setInterval(() => { if (rp && rp.ready) renderHeader(); }, 500);
+
+    // ---- practice trades: on paper only
+    /** What the chart showed at the entry: the numbers a person, or later a model, can learn from. */
+    function rpFeatures(dir, px) {
+        const s = rp.sig, sp = rpSpread(rp.sym), d = new Date(rp.tickT * 1000), f = { hour_utc: d.getUTCHours(), minute: d.getUTCMinutes(), weekday: d.getUTCDay() };
+        if (!s) return f;
+        const leg = Math.abs(s.turnP - s.extP), k = s.brk && s.brk.length ? s.brk[s.brk.length - 1] : null, tr = s.tr && s.tr.alive ? s.tr : null;
+        Object.assign(f, {
+            swing_dir: s.fall ? 'down' : 'up', swing_start_price: s.turnP, swing_end_price: s.extP, swing_size_pts: r4(leg), swing_size_spreads: sp ? r2(leg / sp) : '',
+            swing_age_s: Math.round(rp.tickT - s.turnT), swing_end_age_s: Math.round(rp.tickT - s.extT), swing_counts: s.ok ? 1 : 0,
+            level_25: r4(s.p25), level_50: r4(s.p50), retrace_pct: leg ? r2(100 * Math.abs(px - s.extP) / leg) : '',
+            trade_against_swing: dir === (s.fall ? 1 : -1) ? 1 : 0,       // 1 = a buy after a fall or a sell after a rise: the rule's own direction
+            rule_state: s.state, rule_side: tr ? (tr.side > 0 ? 'BUY' : 'SELL') : '', same_side_as_rule: tr ? (tr.side === dir ? 1 : 0) : '',
+            macd_bar: r4(s.macdNow), macd_above_zero: s.macdNow > 0 ? 1 : 0, macd_shrinking: s.macdShrink ? 1 : 0, macd_above_its_line: s.macdUp ? 1 : 0,
+            last_break_dir: k ? (k.up ? 'up' : 'down') : '', last_break_price: k ? k.p : '', last_break_age_s: k ? Math.round(rp.tickT - k.t) : '',
+        });
+        return f;
+    }
+    function rpOpen(dir) {
+        if (!rp || !rp.ready || !Number.isFinite(rp.price)) return;
+        if (rp.open) { flashHint('One practice trade at a time: close this one first.'); return; }
+        const px = rp.price, s = rp.sig, dp = MK.get(sym).dp;
+        // the first stop: the nearest end of the swing on the losing side of the price; the target 1.7 times as far. Drag them, or type others
+        const ends = s ? [s.extP, s.turnP].filter((p) => Number.isFinite(p) && dir * (px - p) > rpSpread(sym)) : [];
+        const n = Math.min(30, bars.length), avg = (n ? bars.slice(-n).reduce((a, b) => a + (b.h - b.l), 0) / n : 0) || px * 0.001;
+        const stop = +(ends.length ? ends.reduce((a, b) => (Math.abs(px - a) < Math.abs(px - b) ? a : b)) : px - dir * 4 * avg).toFixed(dp), tp = +(px + dir * rpAcct.rr * Math.abs(px - stop)).toFixed(dp);
+        rp.open = { dir, t: rp.tickT, in: px, stop0: stop, tp0: tp, stop, tp, moves: [], rew: rp.clock < rp.maxSeen - 1, mfe: 0, mae: 0,
+            bal: rpAcct.bal, riskPct: rpAcct.risk, riskUsd: rpAcct.bal * rpAcct.risk / 100, feat: rpFeatures(dir, px), tf };
+        dirty = true; renderReplay(true);
+    }
+    function rpCheck(t, p) {
+        const o = rp.open, g = o.dir * (p - o.in);
+        if (g > o.mfe) o.mfe = g; if (g < o.mae) o.mae = g;
+        if (o.dir * (p - o.stop) <= 0) rpClose(o.stop, 'stop', t);
+        else if (o.dir * (p - o.tp) >= 0) rpClose(o.tp, 'target', t);
+    }
+    /** The dollars: the stop distance at the entry is the risk (balance × risk %). Result = risk × points ÷ that distance, the
+     *  spread taken off the points first. The MT5 lot that would give exactly that risk is recorded beside the market's smallest lot. */
+    function rpClose(price, why, t) {
+        const o = rp.open; if (!o) return;
+        const m = MK.get(rp.sym), sp = rpSpread(rp.sym), pts = o.dir * (price - o.in) - sp, d0 = Math.abs(o.in - o.stop0) || 1;
+        const usd = o.riskUsd * pts / d0, lots = o.riskUsd / d0, minLot = RP_MINLOT[rp.sym] || '';
+        rpAcct.bal = Math.max(0, r2(o.bal + usd)); store.set('oo_rpacct', rpAcct);
+        rpTrades.push(Object.assign({
+            trade_no: rpTrades.length + 1, session: rp.sess, sym: rp.sym, market: m.name, side: o.dir > 0 ? 'BUY' : 'SELL', after_rewind: o.rew ? 1 : 0, chart_tf_s: o.tf,
+            tIn: o.t, in: o.in, stop0: o.stop0, tp0: o.tp0, stop: o.stop, tp: o.tp, stop_dist_pts: r4(d0), rr_planned: r2(Math.abs(o.tp0 - o.in) / d0),
+            stop_moves: o.moves.filter((x) => x.what === 'stop').length, target_moves: o.moves.filter((x) => x.what === 'target').length, moves: o.moves,
+            tOut: t, out: price, why, duration_s: Math.round(t - o.t), spread: sp, pts: +pts.toFixed(m.dp), result_r: r2(pts / d0), won: pts > 0 ? 1 : 0,
+            best_pts: r4(o.mfe), worst_pts: r4(o.mae),
+            balance_before: r2(o.bal), risk_pct: o.riskPct, risk_usd: r2(o.riskUsd), lots_for_risk: +lots.toPrecision(4), min_lot: minLot, lot_allowed: minLot === '' ? '' : lots >= minLot ? 1 : 0,
+            result_usd: r2(usd), balance_after: rpAcct.bal, swing_setting_spreads: finder ? finder.mult : '', dp: m.dp,
+        }, o.feat));
+        store.set(RP_KEY, rpTrades); rp.open = null; dirty = true;
+        flashHint(`Practice ${o.dir > 0 ? 'buy' : 'sell'} closed at ${why === 'stop' ? 'the stop' : why === 'target' ? 'the target' : 'the price'}: ${pts >= 0 ? '+' : ''}${pts.toFixed(m.dp)} points, ${usd >= 0 ? '+' : '−'}$${Math.abs(usd).toFixed(2)}. Balance $${rpAcct.bal.toFixed(2)}.`);
+    }
+    function rpMoveLevel(what, v, from) {                       // a stop or target moved (dragged or typed): noted on the trade
+        const o = rp && rp.open; if (!o || v === from) return;
+        o.moves.push({ t: Math.round(rp.tickT), what, from, to: v, price: rp.price });
+    }
+    function rpAlert(price) {
+        const pr = +price.toFixed(MK.get(sym).dp);
+        if (!Number.isFinite(rp.price) || pr === rp.price) { flashHint('That is the replay price now.'); return null; }
+        rp.alerts.push({ price: pr, dir: pr > rp.price ? 1 : -1 }); dirty = true; renderReplay();
+        flashHint(`Replay alert set: pauses when the replay ${pr > rp.price ? 'rises to' : 'falls to'} ${fp(pr)}.`);
+        return null;
+    }
+    function rpQuit() {                                         // leave replay without loading anything (the caller loads the chart)
+        if (!rp) return;
+        if (rp.open && rp.ready) rpClose(rp.price, 'exit', rp.tickT);
+        rp = null; rpDrag = null; liveMode = true; noOlder = false; renderReplay();
+    }
+    function rpExit() { if (!rp) return; rpQuit(); bars = []; view = null; macd = null; dirty = true; loadChart({ fit: true }); renderHeader(); }
+
+    /** On the chart: the practice trade's entry, stop and target; the finished ones as a line from in to out; the replay alerts. */
+    function drawReplay() {
+        if (!rp || !rp.ready || !G || !bars.length) return;
+        const { X, Y, L, R, T, B } = G, xi = (t) => X(idxOfT(t - (t % tf)) + 0.5), t0 = bars[0].t;
+        cx.save(); cx.beginPath(); cx.rect(L, T, R - L, B - T); cx.clip();
+        cx.font = '700 10.5px "Segoe UI", system-ui, sans-serif'; cx.textBaseline = 'bottom';
+        for (const k of rpTrades) {
+            if (k.sym !== sym || k.tOut < t0 || k.tOut > rp.clock + 1) continue;
+            const c = k.pts >= 0 ? col.up : col.dn;
+            cx.globalAlpha = 0.9; cx.strokeStyle = c; cx.fillStyle = c; cx.lineWidth = 1.6; cx.setLineDash([]);
+            cx.beginPath(); cx.moveTo(xi(k.tIn), Y(k.in)); cx.lineTo(xi(k.tOut), Y(k.out)); cx.stroke();
+            cx.beginPath(); cx.arc(xi(k.tIn), Y(k.in), 3, 0, 6.3); cx.fill(); cx.beginPath(); cx.arc(xi(k.tOut), Y(k.out), 3, 0, 6.3); cx.fill();
+            cx.textAlign = 'left'; cx.fillText(`${k.pts >= 0 ? '+' : ''}${k.pts}`, xi(k.tOut) + 5, Y(k.out) - 2);
+        }
+        const row = (x0, p, c, text, dash, w) => {
+            const y = Math.round(Y(p)) + 0.5;
+            cx.globalAlpha = 1; cx.strokeStyle = c; cx.fillStyle = c; cx.lineWidth = w || 1.4; cx.setLineDash(dash);
+            cx.beginPath(); cx.moveTo(x0, y); cx.lineTo(R, y); cx.stroke(); cx.setLineDash([]);
+            cx.textAlign = 'right'; cx.fillText(text, R - 4, y - 2);
+        };
+        for (const a of rp.alerts) row(L, a.price, col.amber, `replay alert ${fp(a.price)}`, [2, 4]);
+        const o = rp.open;
+        if (o) {
+            const x0 = Math.max(L, xi(o.t)), live = o.dir * (rp.price - o.in) - rpSpread(sym), d0 = Math.abs(o.in - o.stop0) || 1, usd = o.riskUsd * live / d0;
+            row(x0, o.in, col.mut, `practice ${o.dir > 0 ? 'buy' : 'sell'} ${fp(o.in)} · ${live >= 0 ? '+' : ''}${fp(live)} · ${usd >= 0 ? '+' : '−'}$${Math.abs(usd).toFixed(2)}`, [6, 3]);
+            row(x0, o.stop, col.dn, `stop ${fp(o.stop)} ↕`, [4, 3], rpDrag && rpDrag.what === 'stop' ? 2.4 : 1.6);
+            row(x0, o.tp, col.up, `target ${fp(o.tp)} ↕`, [4, 3], rpDrag && rpDrag.what === 'tp' ? 2.4 : 1.6);
+        }
+        cx.globalAlpha = 1; cx.restore();
+    }
+    // drag the practice stop or target on the chart: caught before the chart's own pointer handling
+    const rpNear = (e) => {
+        const o = rp && rp.ready && rp.open; if (!o || !G || e.target !== cv) return null;
+        const p = pos(e); if (p.x < G.L || p.x > G.R + 60) return null;
+        const ds = Math.abs(p.y - G.Y(o.stop)), dt = Math.abs(p.y - G.Y(o.tp)), slop = e.pointerType === 'mouse' ? 7 : 16;
+        return Math.min(ds, dt) > slop ? null : ds <= dt ? 'stop' : 'tp';
+    };
+    el('chart-wrap').addEventListener('pointerdown', (e) => {
+        const what = rpNear(e); if (!what) return;
+        e.stopPropagation(); e.preventDefault();
+        rpDrag = { what, from: rp.open[what], id: e.pointerId };
+        try { cv.setPointerCapture(e.pointerId); } catch { /* no capture here */ }
+        dirty = true;
+    }, true);
+    el('chart-wrap').addEventListener('pointermove', (e) => {
+        if (!rpDrag) { if (rp && rp.open && e.pointerType === 'mouse' && e.target === cv) cv.style.cursor = rpNear(e) ? 'ns-resize' : ''; return; }
+        e.stopPropagation(); e.preventDefault();
+        const o = rp && rp.open; if (!o || !G) { rpDrag = null; return; }
+        const v = +G.P(pos(e).y).toFixed(MK.get(sym).dp), ok = rpDrag.what === 'stop' ? o.dir * (rp.price - v) > 0 : o.dir * (v - rp.price) > 0;
+        if (ok) { o[rpDrag.what] = v; dirty = true; renderReplay(true); }
+    }, true);
+    const rpDrop = (e) => {
+        if (!rpDrag) return;
+        e.stopPropagation();
+        const o = rp && rp.open;
+        if (o) rpMoveLevel(rpDrag.what === 'tp' ? 'target' : 'stop', o[rpDrag.what], rpDrag.from);
+        try { cv.releasePointerCapture(rpDrag.id); } catch { /* gone */ }
+        rpDrag = null; dirty = true; renderReplay(true);
+    };
+    el('chart-wrap').addEventListener('pointerup', rpDrop, true);
+    el('chart-wrap').addEventListener('pointercancel', rpDrop, true);
+    // the keyboard: right = one candle on, left = one back (Shift = 10), space = play / pause
+    window.addEventListener('keydown', (e) => {
+        if (!rp || !rp.ready || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.target.closest && e.target.closest('input, select, textarea')) return;
+        const k = e.shiftKey ? 10 : 1;
+        if (e.key === 'ArrowRight') rpStepOn(k); else if (e.key === 'ArrowLeft') rpStepBack(k); else if (e.key === ' ') rpToggle(); else return;
+        e.preventDefault();
+    });
+
+    // ---- the replay bar and the start form
+    function renderReplay(force) {
+        const on = !!(rp && rp.ready), bar = el('rp-bar');
+        if (bar.hidden === on) { bar.hidden = !on; dirty = true; }
+        document.body.classList.toggle('rp-on', on);
+        el('rp-btn').classList.toggle('on', on);
+        const n = rpTrades.length, won = rpTrades.filter((k) => k.pts > 0).length;
+        el('rp-export').disabled = !n; el('rp-clear').disabled = !n;
+        if (!on) { cv.style.cursor = ''; return; }
+        const ended = rp.atEnd && rp.clock >= rp.loadedTo;
+        el('rp-play').textContent = rp.playing ? 'Pause' : ended ? 'Ended' : 'Play';
+        el('rp-play').disabled = ended; el('rp-step').disabled = ended; el('rp-back').disabled = rp.clock <= rp.a;
+        if (el('rp-speed').value !== String(rp.speed)) el('rp-speed').value = String(rp.speed);
+        const d = new Date(rp.clock * 1000);
+        el('rp-clock').textContent = `${DOW[d.getUTCDay()]} ${d.getUTCDate()} ${MON[d.getUTCMonth()]} ${d.toISOString().slice(11, 19)} UTC${ended ? ' · the present' : rp.clock < rp.maxSeen - 1 ? ' · gone back' : ''}`;
+        const o = rp.open, tr = el('rp-tr');
+        tr.hidden = !o;
+        if (o) {
+            const live = o.dir * (rp.price - o.in) - rpSpread(sym), usd = o.riskUsd * live / (Math.abs(o.in - o.stop0) || 1);
+            el('rp-pos').textContent = `${o.dir > 0 ? 'BUY' : 'SELL'} ${fp(o.in)} · ${live >= 0 ? '+' : ''}${fp(live)} pts · ${usd >= 0 ? '+' : '−'}$${Math.abs(usd).toFixed(2)}`;
+            el('rp-pos').className = live >= 0 ? 'up' : 'dn';
+            for (const [id, v] of [['rp-sl', o.stop], ['rp-tp', o.tp]]) { const inp = el(id); if (document.activeElement !== inp && inp.value !== String(v)) inp.value = String(v); }
+        }
+        for (const [id, v] of [['rp-bal', rpAcct.bal.toFixed(2)], ['rp-risk', String(rpAcct.risk)], ['rp-rr', String(rpAcct.rr)]]) { const inp = el(id); if (document.activeElement !== inp && (force || inp.value !== v)) inp.value = v; }
+        el('rp-bal').disabled = !!o; el('rp-risk').disabled = !!o;
+        const al = el('rp-al'); al.hidden = !rp.alerts.length; al.textContent = `${rp.alerts.length} alert${rp.alerts.length === 1 ? '' : 's'} ✕`;
+        const usdAll = rpTrades.reduce((a, k) => a + (Number(k.result_usd) || 0), 0);
+        el('rp-sum').textContent = n ? `${n} recorded · ${won} won · ${n - won} lost · ${usdAll >= 0 ? '+' : '−'}$${Math.abs(usdAll).toFixed(2)}` : 'No practice trades yet';
+    }
+    // the record as one flat table: one row a trade, one fact a column, plain names, 1 = yes and 0 = no. Made to be read by a
+    // person in Excel and by a program that trains a model: the "entry" columns are what was known at the entry, nothing later.
+    const RP_COLS = ['trade_no', 'session', 'symbol', 'market', 'side', 'after_rewind', 'chart_tf_s', 'swing_setting_spreads',
+        'entry_time_utc', 'entry_epoch', 'hour_utc', 'minute', 'weekday', 'entry_price', 'spread_pts',
+        'swing_dir', 'swing_start_price', 'swing_end_price', 'swing_size_pts', 'swing_size_spreads', 'swing_age_s', 'swing_end_age_s', 'swing_counts',
+        'level_25', 'level_50', 'retrace_pct', 'trade_against_swing', 'rule_state', 'rule_side', 'same_side_as_rule',
+        'macd_bar', 'macd_above_zero', 'macd_shrinking', 'macd_above_its_line', 'last_break_dir', 'last_break_price', 'last_break_age_s',
+        'stop_at_entry', 'target_at_entry', 'stop_dist_pts', 'rr_planned', 'balance_before', 'risk_pct', 'risk_usd', 'lots_for_risk', 'min_lot', 'lot_allowed',
+        'stop_moves', 'target_moves', 'stop_final', 'target_final', 'moves',
+        'exit_time_utc', 'exit_epoch', 'exit_price', 'exit_reason', 'duration_s', 'best_pts', 'worst_pts', 'result_pts', 'result_r', 'result_usd', 'balance_after', 'won'];
+    const RP_MAP = { symbol: 'sym', entry_epoch: 'tIn', entry_price: 'in', spread_pts: 'spread', stop_at_entry: 'stop0', target_at_entry: 'tp0', stop_final: 'stop', target_final: 'tp', exit_epoch: 'tOut', exit_price: 'out', exit_reason: 'why', result_pts: 'pts' };
+    function rpExport() {
+        if (!rpTrades.length) return;
+        const q = (v) => (v === undefined || v === null ? '' : typeof v === 'number' ? String(v) : `"${String(v).replace(/"/g, '""')}"`);
+        const cell = (k, c) => (c === 'entry_time_utc' ? rpStamp(k.tIn) : c === 'exit_time_utc' ? rpStamp(k.tOut) : c === 'won' ? (k.pts > 0 ? 1 : 0)
+            : c === 'moves' ? (k.moves && k.moves.length ? k.moves.map((x) => `${rpStamp(x.t).slice(11)} ${x.what} ${x.from}>${x.to}`).join(' | ') : '')
+            : c === 'trade_no' ? (k.trade_no || rpTrades.indexOf(k) + 1) : k[RP_MAP[c] || c]);
+        const rows = [RP_COLS.join(',')].concat(rpTrades.map((k) => RP_COLS.map((c) => q(cell(k, c))).join(',')));
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([rows.join('\r\n')], { type: 'text/csv' }));
+        a.download = `replay-trades-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}.csv`;
+        document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    }
+    el('rp-btn').addEventListener('click', (e) => {
+        e.stopPropagation();
+        const f = el('rp-form'), open = f.hidden;
+        f.hidden = !open;
+        if (open) {
+            const d = new Date((nowS() - 2 * H1) * 1000);
+            el('rp-mkt').textContent = `${MK.get(sym).name} · times in UTC`;
+            el('rp-date').max = new Date().toISOString().slice(0, 10);
+            if (!el('rp-date').value) el('rp-date').value = d.toISOString().slice(0, 10);
+            if (!el('rp-time').value) el('rp-time').value = `${d.toISOString().slice(11, 13)}:00`;
+        }
+    });
+    el('rp-form').addEventListener('click', (e) => e.stopPropagation());
+    document.addEventListener('click', () => { el('rp-form').hidden = true; });
+    el('rp-go').addEventListener('click', () => {
+        const a = Date.parse(`${el('rp-date').value}T${el('rp-time').value || '00:00'}:00Z`) / 1000;
+        if (!Number.isFinite(a)) { flashHint('Pick a date and a start time.'); return; }
+        el('rp-form').hidden = true; rpStart(a);
+    });
+    el('rp-play').addEventListener('click', rpToggle);
+    el('rp-step').addEventListener('click', () => rpStepOn(1));
+    el('rp-back').addEventListener('click', () => rpStepBack(1));
+    el('rp-speed').addEventListener('change', () => { if (!rp) return; rp.speed = Number(el('rp-speed').value) || 20; store.set('oo_rpspeed', rp.speed); });
+    for (const [id, key] of [['rp-sl', 'stop'], ['rp-tp', 'tp']]) el(id).addEventListener('change', () => {
+        const o = rp && rp.open, v = Number(el(id).value); if (!o) return;
+        const okSide = key === 'stop' ? o.dir * (rp.price - v) > 0 : o.dir * (v - rp.price) > 0;
+        if (!Number.isFinite(v) || !okSide) { flashHint(key === 'stop' ? 'The stop must be on the losing side of the price.' : 'The target must be on the winning side of the price.'); el(id).value = String(o[key]); return; }
+        const from = o[key]; o[key] = v; rpMoveLevel(key === 'tp' ? 'target' : 'stop', v, from); dirty = true; renderReplay(true);
+    });
+    el('rp-bal').addEventListener('change', () => { const v = Number(el('rp-bal').value); if (v > 0) { rpAcct.bal = r2(v); store.set('oo_rpacct', rpAcct); } renderReplay(true); });
+    el('rp-risk').addEventListener('change', () => { const v = Number(el('rp-risk').value); if (v > 0 && v <= 100) { rpAcct.risk = v; store.set('oo_rpacct', rpAcct); } renderReplay(true); });
+    el('rp-rr').addEventListener('change', () => {          // the R:R: kept for the next trades; an open trade's target moves to it, measured from its stop now
+        const v = Number(el('rp-rr').value), o = rp && rp.open;
+        if (!(v > 0 && v <= 50)) { renderReplay(true); return; }
+        rpAcct.rr = v; store.set('oo_rpacct', rpAcct);
+        if (o) { const from = o.tp, tp = +(o.in + o.dir * v * Math.abs(o.in - o.stop)).toFixed(MK.get(sym).dp); if (o.dir * (tp - rp.price) > 0) { o.tp = tp; rpMoveLevel('target', tp, from); } else flashHint('Price is already past that target: the target stays where it is.'); }
+        dirty = true; renderReplay(true);
+    });
+    el('rp-al').addEventListener('click', () => { if (rp) { rp.alerts = []; dirty = true; renderReplay(); } });
+    el('rp-close').addEventListener('click', () => { if (rp && rp.open) { rpClose(rp.price, 'closed by hand', rp.tickT); renderReplay(true); } });
+    el('rp-export').addEventListener('click', rpExport);
+    el('rp-clear').addEventListener('click', () => {
+        if (!rpTrades.length || !window.confirm(`Clear the record of ${rpTrades.length} practice trades? Export it first if you want to keep it.`)) return;
+        rpTrades = []; store.set(RP_KEY, rpTrades); dirty = true; renderReplay();
+    });
+    el('rp-exit').addEventListener('click', rpExit);
+    renderReplay();
+
     setView('chart');
     pollBridge(); setInterval(pollBridge, 2000);
     (function loop() { if (dirty) draw(); requestAnimationFrame(loop); })();
