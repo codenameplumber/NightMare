@@ -47,6 +47,23 @@
     const barTime = (t) => (tf < 60 ? `${dayHHMM(t)}:${new Date(t * 1000).toISOString().slice(17, 19)}` : dayHHMM(t));   // 30 s candles show the seconds
 
     // ---------------------------------------------------------------- state
+    // every other market Deriv lists (Boom, Crash, Jump, Step, forex, metals, crypto, stock indices), as in the HourMap: asked
+    // from Deriv when it connects (active_symbols) and kept (oo_mkextra) so they are there at once next time. The 10 above come
+    // first; the rest follow in groups. Only the 10 and the market you have open get live prices in the list.
+    const CORE_SYMS = new Set(MARKETS.map((m) => m.sym));
+    const GRP = { random_index: 'Volatility', crash_index: 'Boom & Crash', jump_index: 'Jump', step_index: 'Step', range_index: 'Range Break', random_daily: 'Daily Reset', forex_basket: 'Baskets', commodity_basket: 'Baskets',
+        major_pairs: 'Forex majors', minor_pairs: 'Forex minors', metals: 'Metals', non_stable_coin: 'Crypto', europe_OTC: 'Stock indices', asia_oceania_OTC: 'Stock indices', americas_OTC: 'Stock indices' };
+    const GRP_ORDER = ['Volatility', 'Boom & Crash', 'Jump', 'Step', 'Range Break', 'Daily Reset', 'Baskets', 'Forex majors', 'Forex minors', 'Metals', 'Crypto', 'Stock indices'];
+    function addMarkets(list) {
+        if (!Array.isArray(list)) return;
+        for (const x of list) {
+            if (!x || typeof x.sym !== 'string' || !/^[A-Za-z0-9_]{2,20}$/.test(x.sym) || MK.has(x.sym)) continue;
+            const m = { sym: x.sym, name: String(x.name || x.sym).slice(0, 40), full: String(x.full || '').slice(0, 60), dp: Math.max(0, Math.min(8, x.dp | 0)), grp: String(x.grp || 'Other').slice(0, 30) };
+            MARKETS.push(m); MK.set(m.sym, m);
+        }
+    }
+    addMarkets(store.get('oo_mkextra', []));
+    let mkFind = '';                     // what is typed in the market list's Find box
     let sym = MK.has(store.get('oo_sym', '')) ? store.get('oo_sym') : '1HZ75V';
     let tf = [10, 30, 60, 120, 180, 300, 900, 1800, 3600].includes(store.get('oo_tf', 60)) ? store.get('oo_tf', 60) : 60;
     let bars = [];                       // { t, o, h, l, c } on the chosen timeframe, oldest first
@@ -99,16 +116,34 @@
         retry = 0;
         setConn('live', 'Online');      // prices from Deriv are coming in ('LIVE' is kept for real-money trading)
         sock.onClose = () => { setConn('bad', 'Reconnecting'); chartStop = null; quoteStops = []; setTimeout(connect, 2000); };
-        subscribeQuotes();
+        subscribeQuotes(); loadAllMarkets();
         if (setup) setup.attach(sock);
         const k = keepOf();
         loadChart(k ? { keep: k } : { fit: true });
     }
 
+    async function loadAllMarkets() {
+        try {
+            const a = (await sock.send({ active_symbols: 'brief' })).active_symbols || [], out = [];
+            for (const s of a) {
+                const code = s.underlying_symbol || s.symbol;
+                if (!code || CORE_SYMS.has(code)) continue;
+                const nm = String(s.underlying_symbol_name || s.display_name || code), pip = Number(s.pip_size), grp = GRP[s.submarket] || String(s.market || 'Other').replace(/_/g, ' ');
+                out.push({ sym: code, name: nm.replace(/ Index$/, ''), full: /Index$/.test(nm) ? nm : grp, dp: pip > 0 ? Math.round(-Math.log10(pip)) : 2, grp });
+            }
+            if (!out.length) return;
+            const rank = (g) => { const i = GRP_ORDER.indexOf(g); return i < 0 ? 99 : i; };
+            out.sort((x, y) => rank(x.grp) - rank(y.grp) || x.name.localeCompare(y.name, undefined, { numeric: true }));
+            store.set('oo_mkextra', out);
+            const n0 = MARKETS.length; addMarkets(out);
+            if (MARKETS.length !== n0) renderMarkets();
+        } catch { /* the 10 are still there; tried again on the next connect */ }
+    }
     function subscribeQuotes() {
         for (const s of quoteStops) try { s(); } catch { /* gone */ }
         quoteStops = [];
         for (const m of MARKETS) {
+            if (m.grp && m.sym !== sym) continue;            // the other markets get a price once you open them
             try {
                 quoteStops.push(sock.subscribe({ ticks_history: m.sym, style: 'candles', granularity: H1, count: 1, end: 'latest' }, (msg) => {
                     let o = null;
@@ -140,7 +175,7 @@
     // a (1s) market, 66 on the others); on the live chart every tick goes into the candle forming.
     const TICK_TF = 30, TICK_PAGE = 2000;
     const isTick = (g) => g === 10 || g === TICK_TF;      // the 10 s and 30 s charts are both built from the ticks
-    const tickSec = (s) => (s.startsWith('1HZ') ? 1 : 2);
+    const tickSec = (s) => (s.startsWith('R_') ? 2 : 1);   // V10…V100 without (1s) tick every 2 s; the rest about every second
     const pagesFor = (s, sec) => Math.min(8, Math.ceil(sec / (TICK_PAGE * tickSec(s))) + 1);
     /** One price into a candle list. A new candle starts when its 30 s begin; a 30 s with no price at all (the feed was
      *  away) is filled flat, so there is one candle per 30 s. Returns how many candles it added (-1: older than the list). */
@@ -402,7 +437,11 @@
         clampView();
         const phone = W < 600;
         const AX = phone ? 58 : 70, TB = 22, L = 0, R = W - AX, T = 26;
-        const macdH = Math.round((H - TB - T) * (phone ? 0.24 : 0.22)), B = H - TB - macdH - 6, MT = B + 6, MB = H - TB;
+        // under the candles: the MACD and / or the Stochastic, each with its own switch in Show; none = the candles take it all
+        const showM = !hide.macd, showS = !hide.stoch, nInd = (showM ? 1 : 0) + (showS ? 1 : 0);
+        const indH = Math.round((H - TB - T) * (nInd === 2 ? (phone ? 0.19 : 0.17) : (phone ? 0.24 : 0.22)));
+        const MB = H - TB, B = MB - nInd * (indH + 6), MT = nInd ? B + 6 : MB;
+        const mT = MT, mB = showM ? MT + indH : MT, sT = showM ? mB + 6 : MT, sB = MB;
         const bw = (R - L) / view.n, left = view.right - view.n;
         const X = (i) => L + (i - left) * bw;
         const IX = (x) => left + (x - L) / bw;
@@ -415,7 +454,7 @@
         if (!yAuto()) { const c = (hi + lo) / 2, h = ((hi - lo) / 2) * yk, s = yShift * h * 2; hi = c + h + s; lo = c - h + s; }   // your price scale
         const Y =(p) => T + ((hi - p) / (hi - lo)) * (B - T);
         const P = (y) => hi - ((y - T) / (B - T)) * (hi - lo);
-        G = { W, H, L, R, T, B, MT, MB, bw, left, X, IX, Y, P, hi, lo };
+        G = { W, H, L, R, T, B, MT, MB, bw, left, X, IX, Y, P, hi, lo, showS, sT, sB };
         // near the left end: fetch older candles; looking at the past near the right end: fetch newer ones
         if (left < 60 && !noOlder && !loadingMore) setTimeout(loadOlder, 0);
         if (!liveMode && view.right > bars.length - 40 && !loadingMore) setTimeout(loadNewer, 0);
@@ -492,6 +531,7 @@
         // market structure: highs, lows, possible buy / sell
         drawSwingLines();
         drawReplay();
+        drawRisk();
         drawStructure(phone);
         drawTempRuns(phone);   // TEMPORARY, 12 Dec 2026: see TEMP_RUNS
 
@@ -566,8 +606,8 @@
         }
 
         // MACD
-        drawMacd(i0, i1, X, L, R, MT, MB, AX, phone);
-        drawSetupMark(X, L, R, MT, MB, phone);
+        if (showM) { drawMacd(i0, i1, X, L, R, mT, mB, AX, phone); drawSetupMark(X, L, R, mT, mB, phone); }
+        if (showS) drawStoch(i0, i1, X, L, R, sT, sB, AX, phone);
 
         // time axis
         cx.fillStyle = col.bg; cx.fillRect(0, MB, W, TB);
@@ -725,9 +765,11 @@
         cx.fillStyle = col.fibZone; cx.fillRect(xa, Math.min(y1, y2), w, Math.abs(y2 - y1));
         const hl = (y, lw) => { cx.strokeStyle = col.fib; cx.lineWidth = lw; cx.beginPath(); cx.moveTo(xa, Math.round(y) + 0.5); cx.lineTo(xa + w, Math.round(y) + 0.5); cx.stroke(); };
         hl(y1, 1.2); hl(y2, 1.2); hl(ym, on ? 2.8 : 2.2);
+        const q1 = f.p1 + (f.p2 - f.p1) * 0.25, q3 = f.p1 + (f.p2 - f.p1) * 0.75;   // the 25% and the 75%: a quarter in from each end
+        cx.setLineDash([5, 4]); hl(Y(q1), 1.1); hl(Y(q3), 1.1); cx.setLineDash([]);
         cx.strokeStyle = col.fib; cx.lineWidth = 1; cx.setLineDash([4, 4]); cx.beginPath(); cx.moveTo(X(i1), y1); cx.lineTo(X(i2), y2); cx.stroke(); cx.setLineDash([]);
         cx.font = `600 ${G.W < 600 ? 10.5 : 11}px "Segoe UI", system-ui, sans-serif`; cx.textAlign = 'right'; cx.textBaseline = 'bottom'; cx.fillStyle = col.fib;
-        for (const [p, lab] of [[f.p1, '0%'], [mid, '50%'], [f.p2, '100%']]) cx.fillText(`${lab}  ${fp(p)}`, xa + w - 4, Y(p) - 3);
+        for (const [p, lab] of [[f.p1, '0%'], [q1, '25%'], [mid, '50%'], [q3, '75%'], [f.p2, '100%']]) cx.fillText(`${lab}  ${fp(p)}`, xa + w - 4, Y(p) - 3);
         if (!draft) {
             const q = qNow(), px = q ? q.price : bars[bars.length - 1].c, above = px > mid;
             const text = above ? '▲ above 50% · potential bullish' : '▼ below 50% · potential bearish';
@@ -842,7 +884,7 @@
     // its 25% (amber) and 50% (blue), a short dashed line with an X where structure broke, and for the swing running now the
     // live 25% and 50%, plus the stop, the target and the entry arrow while a trade is flagged.
     function drawSwingLines() {
-        if (hide.struct || !G || !bars.length || (!isTick(tf) && tf !== 60)) return;
+        if (hide.swing || !G || !bars.length || (!isTick(tf) && tf !== 60)) return;   // its own switch in Show: Swings 25% / 50%
         const m = finder && finder.M.get(sym), s = rp ? rp.sig : m && m.ready ? m.sig : null;   // replay: only what has played so far
         if (!s) return;
         if (!rp) finder.deepen(sym);                                     // once per market: fetch the 12 hours behind it
@@ -1705,8 +1747,15 @@
     document.addEventListener('pointerdown', (e) => { if (!el('eye-menu').hidden && !e.target.closest('#eye-menu') && !e.target.closest('#eye-btn')) el('eye-menu').hidden = true; });
     setInterval(() => { if (liveMode && bars.length) dirty = true; if (sel && sel.kind === 'line') renderSel(); }, 1000);   // the countdown; a trend line's price at the last candle
 
+    /** Phone: the timeframe row scrolls sideways; the one in use is brought into sight (once the row has its size). */
+    function tfInView() {
+        setTimeout(() => { const on = document.querySelector('#tf .on'), box = el('tf'); if (on && box.scrollWidth > box.clientWidth + 1) box.scrollLeft = on.offsetLeft - box.offsetLeft - (box.clientWidth - on.offsetWidth) / 2; }, 0);
+    }
+    window.addEventListener('load', tfInView); window.addEventListener('resize', tfInView);
+    for (const ms of [300, 1200, 3000]) setTimeout(tfInView, ms);   // at the start the row may not have its size yet
     function renderTf() {
         for (const b of document.querySelectorAll('#tf [data-tf]')) b.classList.toggle('on', Number(b.dataset.tf) === tf);
+        tfInView();
         el('fit').querySelector('span').textContent = isTick(tf) ? '1h' : '4h';
         el('fit').title = isTick(tf) ? 'Show the whole current hour' : 'Show the whole current 4h block';
     }
@@ -1725,8 +1774,11 @@
     function setSym(s, opts) {
         if (!MK.has(s)) return;
         if (rp && s !== sym) rpQuit();                      // another market ends the replay
+        const was = sym;
         if (s !== sym) { sym = s; store.set('oo_sym', s); sel = null; posEdit = null; closeTicket(); setTool(null); renderSel(); view = null; bars = []; macd = null; yShift = 0; dirty = true; loadChart(opts || { fit: true }); }
         else if (opts) loadChart(opts);
+        if (s !== was && (MK.get(s).grp || MK.get(was).grp) && sock && sock.isOpen) subscribeQuotes();
+        if (s !== was && el('rk-btn').classList.contains('on')) setTimeout(() => rkShow(), 1500);   // the risk calculator follows the market   // its price in the list
         renderHeader(); for (const m of MARKETS) renderMarketRow(m.sym);
         if (isPhone()) setView('chart');
     }
@@ -1759,10 +1811,14 @@
             + `<div class="mm-row"><button data-mo="top"${i <= 0 ? ' disabled' : ''}>Move to top</button><button data-mo="up"${i <= 0 ? ' disabled' : ''} aria-label="Move up">▲ Up</button><button data-mo="down"${i >= last ? ' disabled' : ''} aria-label="Move down">▼ Down</button>`
             + `<button data-mo="clear"${markOf(s) ? '' : ' disabled'}>Clear</button><button class="done" data-mo="done">Done</button></div></div>`;
     }
+    el('mk-find').addEventListener('input', () => { mkFind = el('mk-find').value; renderMarkets(); });
     function renderMarkets() {
-        el('mk-list').innerHTML = orderedMarkets().map((m) => {
-            const k = markOf(m.sym), c = k && FLAGS[k.c];
-            return `<div class="mk${c ? ' flagged' : ''}" data-sym="${m.sym}" role="button" tabindex="0"${c ? ` style="--fc:${c}"` : ''}>`
+        const q = mkFind.trim().toLowerCase(), list = q ? orderedMarkets().filter((m) => `${m.name} ${m.full} ${m.sym} ${m.grp || ''}`.toLowerCase().includes(q)) : orderedMarkets();
+        let lastG = '';
+        el('mk-list').innerHTML = (list.length ? '' : '<div class="mk-grp">No market with that name</div>') + list.map((m) => {
+            const k = markOf(m.sym), c = k && FLAGS[k.c], head = !q && m.grp && m.grp !== lastG ? `<div class="mk-grp">${esc(m.grp)}</div>` : '';
+            if (m.grp) lastG = m.grp;
+            return `${head}<div class="mk${c ? ' flagged' : ''}" data-sym="${m.sym}" role="button" tabindex="0"${c ? ` style="--fc:${c}"` : ''}>`
                 + `<button class="mk-flag${c ? ' on' : ''}${mkMenu === m.sym ? ' open' : ''}" data-flag="${m.sym}" title="Tap: flag and note · Drag: move ${esc(m.name)} up or down" aria-label="Flag, note and order for ${esc(m.name)}">${FLAG_IC}</button>`
                 + `<span><span class="nm">${esc(m.name)}</span> <span class="al" data-al></span><span class="${k && k.note ? 'note' : 'sub'}" data-sub>${esc(k && k.note ? k.note : m.full)}</span></span>`
                 + `<span><span class="px" data-px>—</span><br><span class="ch" data-ch></span></span></div>`
@@ -2695,6 +2751,57 @@
     alerts = readAlerts();
     renderTheme(); renderTf(); renderCtype(); renderMagnet(); renderCross(); renderHide(); renderMarkets(); renderHeader(); renderAlerts(); renderBell(); renderNotify(); renderTrades();
     renderNmStatus(); renderNmSettings(); renderSetupForm(); setSideTab('setup'); renderPanes(); if (finder) finder.start();
+    // ---------------------------------------------------------------- Stochastic Oscillator, as MT5 draws it (1.33.0)
+    // %K period, %D period, slowing (5, 3, 3), price field Low/High, simple average. Main = 100 × the sum over the slowing of
+    // (close − lowest low of the %K period) ÷ the sum of (highest high − lowest low); signal = the average of the last %D mains.
+    // Main is the solid sea-green line, signal the dashed red one, levels at 20 and 80. Tap its name to change the three numbers.
+    let stochSet = store.get('oo_stoch', null), stochMemo = null;
+    if (!stochSet || !(stochSet.k >= 1 && stochSet.d >= 1 && stochSet.s >= 1)) stochSet = { k: 5, d: 3, s: 3 };
+    function computeStoch() {
+        const n = bars.length, last = bars[n - 1], { k, d, s } = stochSet, key = `${sym}|${tf}|${bars[0].t}|${n}|${last.c}|${last.h}|${last.l}|${k}|${d}|${s}`;
+        if (stochMemo && stochMemo.key === key) return stochMemo;
+        const hh = new Float64Array(n), ll = new Float64Array(n), main = new Array(n).fill(NaN), sig = new Array(n).fill(NaN);
+        for (let i = k - 1; i < n; i++) { let h = -Infinity, l = Infinity; for (let j = i - k + 1; j <= i; j++) { if (bars[j].h > h) h = bars[j].h; if (bars[j].l < l) l = bars[j].l; } hh[i] = h; ll[i] = l; }
+        for (let i = k + s - 2; i < n; i++) { let a = 0, b = 0; for (let j = i - s + 1; j <= i; j++) { a += bars[j].c - ll[j]; b += hh[j] - ll[j]; } main[i] = b === 0 ? 100 : (100 * a) / b; }
+        for (let i = k + s + d - 3; i < n; i++) { let a = 0; for (let j = i - d + 1; j <= i; j++) a += main[j]; sig[i] = a / d; }
+        return (stochMemo = { key, main, sig });
+    }
+    function drawStoch(i0, i1, X, L, R, T0, B0, AX, phone) {
+        if (!bars.length) return;
+        const S = computeStoch(), n = bars.length, Y = (v) => B0 - 3 - (v / 100) * (B0 - T0 - 6);
+        cx.strokeStyle = col.bd; cx.lineWidth = 1; cx.setLineDash([]); cx.beginPath(); cx.moveTo(L, T0 - 3.5); cx.lineTo(R + AX, T0 - 3.5); cx.stroke();
+        cx.save(); cx.beginPath(); cx.rect(L, T0, R - L, B0 - T0); cx.clip();
+        cx.strokeStyle = col.mut; cx.globalAlpha = 0.55; cx.setLineDash([1, 3]);
+        for (const lv of [20, 80]) { const y = Math.round(Y(lv)) + 0.5; cx.beginPath(); cx.moveTo(L, y); cx.lineTo(R, y); cx.stroke(); }
+        cx.globalAlpha = 1;
+        const path = (arr, color, dash, w) => {
+            cx.strokeStyle = color; cx.lineWidth = w; cx.setLineDash(dash); cx.beginPath();
+            let pen = false;
+            for (let i = Math.max(0, i0 - 1); i <= Math.min(n - 1, i1 + 1); i++) { const v = arr[i]; if (!Number.isFinite(v)) { pen = false; continue; } const x = X(i + 0.5), y = Y(v); if (pen) cx.lineTo(x, y); else { cx.moveTo(x, y); pen = true; } }
+            cx.stroke(); cx.setLineDash([]);
+        };
+        path(S.sig, '#f23645', [3, 3], 1.1); path(S.main, '#20B2AA', [], 1.4);
+        const m = S.main[n - 1], g = S.sig[n - 1];
+        cx.font = `${phone ? 10 : 10.5}px "Segoe UI", system-ui, sans-serif`; cx.textAlign = 'left'; cx.textBaseline = 'top'; cx.fillStyle = col.mut;
+        cx.fillText(`Stoch(${stochSet.k},${stochSet.d},${stochSet.s}) ${Number.isFinite(m) ? m.toFixed(2) : '—'} ${Number.isFinite(g) ? g.toFixed(2) : '—'}`, L + 6, T0 + 2);
+        cx.restore();
+        cx.fillStyle = col.bg; cx.fillRect(R, T0 - 3, AX, B0 - T0 + 3);
+        cx.strokeStyle = col.bd; cx.beginPath(); cx.moveTo(R + 0.5, T0); cx.lineTo(R + 0.5, B0); cx.stroke();
+        cx.fillStyle = col.mut; cx.textAlign = 'left'; cx.textBaseline = 'middle'; cx.font = `${phone ? 10.5 : 11}px ui-monospace, Consolas, monospace`;
+        for (const lv of [20, 80]) cx.fillText(String(lv), R + 6, Y(lv));
+        if (Number.isFinite(m) && Math.abs(m - 20) > 9 && Math.abs(m - 80) > 9) { cx.fillStyle = col.tx; cx.fillText(m.toFixed(1), R + 6, Math.max(T0 + 8, Math.min(B0 - 8, Y(m)))); }
+    }
+    el('chart-wrap').addEventListener('pointerdown', (e) => {   // tap the Stochastic's name: its three numbers
+        if (!G || !G.showS || e.target !== cv) return;
+        const p = pos(e); if (p.x > 150 || p.y < G.sT || p.y > G.sT + 15) return;
+        e.stopPropagation(); e.preventDefault();
+        const a = window.prompt('Stochastic: %K period, %D period, slowing (MT5 starts at 5, 3, 3)', `${stochSet.k}, ${stochSet.d}, ${stochSet.s}`);
+        if (a === null) return;
+        const v = a.split(/[^0-9]+/).filter(Boolean).map(Number);
+        if (v.length !== 3 || v.some((x) => !(x >= 1 && x <= 500))) { flashHint('Three whole numbers, like 5, 3, 3.'); return; }
+        stochSet = { k: v[0], d: v[1], s: v[2] }; store.set('oo_stoch', stochSet); stochMemo = null; dirty = true;
+    }, true);
+
     // ---------------------------------------------------------------- REPLAY (1.31.0)
     // Pick a start: the 4 hours before it are fetched (so the swings are already there), the chart goes back to the start and
     // the ticks play forward for as long as you like; more prices load as it runs, up to the present. Step back, or go back
@@ -2789,7 +2896,7 @@
         return null;
     }
     function rpSig() {                                          // the rule on the closed 30 s candles played so far
-        rp.sig = NM && rp.b30.length > 2 ? NM.readLive(rp.sym, rp.b30.slice(0, -1).slice(-1500), rpSpread(rp.sym), finder ? finder.mult : 20) : null;
+        rp.sig = NM && rp.b30.length > 2 && rpSpread(rp.sym) > 0 ? NM.readLive(rp.sym, rp.b30.slice(0, -1).slice(-1500), rpSpread(rp.sym), finder ? finder.mult : 20) : null;
     }
     const rpList = () => (tf === 10 ? rp.b10 : tf === TICK_TF ? rp.b30 : rp.b60);
     function rpShow() {
@@ -3081,6 +3188,131 @@
     });
     el('rp-exit').addEventListener('click', rpExit);
     renderReplay();
+
+    // ---------------------------------------------------------------- RISK CALCULATOR (1.35.0)
+    // For the market on the chart: type the account, how far the stop is, and either the dollars to risk, the % to risk, or
+    // the lots. The other two are worked out, with what one point is worth, how far price must go against you to empty the
+    // account, and how many such losses in a row empty it. A calculator only: it places nothing.
+    // $1 a point a lot and the smallest lots were read from MT5 for the 10 volatility markets (16 Nov); for any other market
+    // type what one lot makes on a 1.00 move.
+    let rk = store.get('oo_risk', null); if (!rk || typeof rk !== 'object') rk = {};
+    rk = { bal: rk.bal > 0 ? rk.bal : 20, usd: rk.usd > 0 ? rk.usd : 5, lots: rk.lots > 0 ? rk.lots : 0, drive: ['usd', 'pct', 'lots'].includes(rk.drive) ? rk.drive : 'usd', dist: rk.dist && typeof rk.dist === 'object' ? rk.dist : {}, val: rk.val && typeof rk.val === 'object' ? rk.val : {} };
+    // two ways to use it, always shown: 'find' = you give the risk (% of the account, or dollars), the lots are worked out again
+    // on every new stop and every change of the account; 'check' = you give the lots, the dollars and % are worked out.
+    rk.mode = store.get('oo_riskmode', 'find') === 'check' ? 'check' : 'find';
+    rk.pct = store.get('oo_riskpct', 0) > 0 ? store.get('oo_riskpct', 0) : 100 * rk.usd / rk.bal;
+    function rkMode() {
+        const find = rk.mode === 'find';
+        for (const b of el('rk-mode').querySelectorAll('[data-rkm]')) b.classList.toggle('on', b.dataset.rkm === rk.mode);
+        el('rk-lots').readOnly = find; el('rk-usd').readOnly = !find; el('rk-pct').readOnly = !find;
+        el('rk-mode-note').textContent = find ? 'You set the risk ($ or %). The lots change with every stop you draw.' : 'You set the lots. The risk in $ and % changes with every stop you draw.';
+    }
+    const rkPlan = {};                   // per market: { in, sl } drawn on the chart; sl above in = sell, below = buy
+    let rkArm = false, rkDrag = null, rkSum = '';
+    const rkNum = (v, d) => (Number.isFinite(v) ? (Math.abs(v) >= 100 ? v.toFixed(Math.min(d, 2)) : +v.toFixed(d) + '') : '');
+    function rkRender(from) {
+        const m = MK.get(sym), core = CORE_SYMS.has(sym), g = (id) => Number(el(id).value), set = (id, v) => { if (document.activeElement !== el(id)) el(id).value = v; };
+        if (from === 'open') {
+            const n = Math.min(30, bars.length), avg = n ? bars.slice(-n).reduce((a, b) => a + (b.h - b.l), 0) / n : 0;
+            el('rk-mkt').textContent = m.name;
+            el('rk-bal').value = rk.bal; el('rk-val').value = rk.val[sym] > 0 ? rk.val[sym] : 1;
+            const pl0 = rkPlan[sym];
+            el('rk-dist').value = pl0 ? +Math.abs(pl0.in - pl0.sl).toFixed(m.dp) : rk.dist[sym] > 0 ? rk.dist[sym] : avg ? +(4 * avg).toFixed(m.dp) : '';
+            el('rk-val-note').textContent = core ? 'checked on MT5 for this market' : 'not checked for this market: look it up in MT5 (Specification, contract size) and type it';
+            el('rk-usd').value = rkNum(rk.bal * rk.pct / 100, 2); el('rk-pct').value = rkNum(rk.pct, 2); el('rk-lots').value = rk.lots || ''; rkMode();
+        }
+        const bal = g('rk-bal'), dist = g('rk-dist'), val = g('rk-val'), pl = rkPlan[sym];
+        if (pl && from === 'dist' && dist > 0) pl.sl = +(pl.in + (pl.sl >= pl.in ? 1 : -1) * dist).toFixed(m.dp);   // typed by hand: the stop line follows
+        el('rk-side').innerHTML = pl ? `<b class="${pl.sl > pl.in ? 'dn' : 'up'}">${pl.sl > pl.in ? 'SELL' : 'BUY'}</b> · entry ${fp(pl.in)} · stop ${fp(pl.sl)} (${pl.sl > pl.in ? 'above' : 'below'})` : 'No stop drawn yet.';
+        rkSum = ''; dirty = true;
+        if (rk.mode === 'find' && from === 'usd' && bal > 0 && g('rk-usd') > 0) rk.pct = 100 * g('rk-usd') / bal;
+        if (rk.mode === 'find' && from === 'pct' && g('rk-pct') > 0) rk.pct = g('rk-pct');
+        const ok = bal > 0 && dist > 0 && val > 0;
+        let usd = 0, lots = 0;
+        if (ok) {
+            if (rk.mode === 'check') { lots = g('rk-lots'); usd = lots * dist * val; }
+            else { usd = from === 'usd' ? g('rk-usd') : from === 'pct' ? bal * g('rk-pct') / 100 : bal * rk.pct / 100; lots = usd / (dist * val); }
+
+        }
+        const good = ok && usd > 0 && lots > 0, out = el('rk-out');
+        if (!good) { out.innerHTML = '<p class="muted">Type the account, the stop distance, and one of: dollars, % or lots.</p>'; return; }
+        const pct = 100 * usd / bal;
+        set('rk-usd', rkNum(usd, 2)); set('rk-pct', rkNum(pct, 2));
+
+        if (rk.mode === 'find') el('rk-lots').value = rkNum(lots, 4);
+        rk.bal = bal; rk.usd = +usd.toFixed(4); rk.lots = +lots.toFixed(6); rk.dist[sym] = dist; rk.val[sym] = val; store.set('oo_risk', rk); store.set('oo_riskpct', +rk.pct.toFixed(4)); store.set('oo_riskmode', rk.mode);
+        const perPt = lots * val, blow = bal / perPt, q = qNow(), px = q ? q.price : bars.length ? bars[bars.length - 1].c : NaN, sp = rpSpread(sym), minLot = RP_MINLOT[sym];
+        rkSum = `${rkNum(lots, 4)} lots · $${usd.toFixed(2)} · ${rkNum(pct, 1)}%`;
+        const L = [];
+        L.push(`<p><b>${rkNum(lots, 4)} lots</b> on ${esc(m.name)}: every 1.00 the price moves is <b>$${rkNum(perPt, 4)}</b>.</p>`);
+        L.push(`<p>Stop ${rkNum(dist, m.dp)} points away: you lose <b class="dn">$${usd.toFixed(2)}</b>, which is <b>${rkNum(pct, 1)}%</b> of the $${rkNum(bal, 2)} account.</p>`);
+        if (sp) L.push(`<p>The spread (${sp} points) costs <b>$${(perPt * sp).toFixed(2)}</b> the moment you enter${sp >= dist ? ': <b class="dn">the stop is inside the spread</b>' : ''}.</p>`);
+        L.push(`<p>The account is empty after price goes <b class="dn">${rkNum(blow, m.dp)} points</b> against you${Number.isFinite(px) && px > 0 ? ` (${rkNum(100 * blow / px, 2)}% of the price now)` : ''}, if nothing closes the trade first.</p>`);
+        L.push(`<p><b>${Math.max(1, Math.ceil(bal / usd - 1e-9))} losses</b> like this in a row empty the account.</p>`);
+        if (minLot) L.push(lots + 1e-9 < minLot
+            ? `<p class="warn">MT5 takes no less than <b>${minLot} lots</b> on this market. At this stop that risks <b>$${(minLot * dist * val).toFixed(2)}</b> (${rkNum(100 * minLot * dist * val / bal, 1)}% of the account). To risk $${usd.toFixed(2)} with ${minLot} lots the stop must be within ${rkNum(usd / (minLot * val), m.dp)} points.</p>`
+            : `<p class="muted">Smallest lot on this market: ${minLot}. Round the lots down to what MT5 accepts.</p>`);
+        else L.push('<p class="muted">The smallest lot for this market is not known here: check it in MT5.</p>');
+        out.innerHTML = L.join('');
+    }
+    /** Risk on: with a stop already drawn for this market the numbers show; without one, the chart waits for the drag. */
+    function rkShow() {
+        const has = !!rkPlan[sym];
+        rkArm = !has; el('rk-form').hidden = !has;
+        if (has) { rkRender('open'); el('hint').hidden = true; }
+        else flashHint('Risk: drag on the chart from your entry to your stop. Drag up = sell (stop above). Drag down = buy (stop below).', true);
+        dirty = true;
+    }
+    function rkOff() { rkArm = false; rkDrag = null; el('rk-form').hidden = true; el('rk-btn').classList.remove('on'); if (!tool) el('hint').hidden = true; dirty = true; }
+    el('rk-btn').addEventListener('click', (e) => { e.stopPropagation(); if (el('rk-btn').classList.contains('on')) { rkOff(); return; } el('rk-btn').classList.add('on'); rkShow(); });
+    el('rk-draw').addEventListener('click', () => { delete rkPlan[sym]; rkShow(); });
+    el('rk-x').addEventListener('click', rkOff);
+    el('rk-mode').addEventListener('click', (e) => { const b = e.target.closest('[data-rkm]'); if (!b) return; rk.mode = b.dataset.rkm; rkMode(); rkRender('mode'); });
+    /** On the chart: the entry line, the stop line, the band between, and what it costs. */
+    function drawRisk() {
+        if (!G || !el('rk-btn').classList.contains('on')) return;
+        const pl = rkDrag || rkPlan[sym]; if (!pl) return;
+        const { Y, L, R, T, B } = G, sell = pl.sl > pl.in, c = sell ? col.dn : col.up, y1 = Math.round(Y(pl.in)) + 0.5, y2 = Math.round(Y(pl.sl)) + 0.5;
+        cx.save(); cx.beginPath(); cx.rect(L, T, R - L, B - T); cx.clip();
+        cx.globalAlpha = 0.1; cx.fillStyle = col.dn; cx.fillRect(L, Math.min(y1, y2), R - L, Math.abs(y2 - y1));
+        cx.globalAlpha = 1; cx.lineWidth = 1.5; cx.font = '700 11px "Segoe UI", system-ui, sans-serif'; cx.textAlign = 'left';
+        cx.strokeStyle = col.mut; cx.setLineDash([6, 3]); cx.beginPath(); cx.moveTo(L, y1); cx.lineTo(R, y1); cx.stroke();
+        cx.strokeStyle = col.dn; cx.setLineDash([]); cx.beginPath(); cx.moveTo(L, y2); cx.lineTo(R, y2); cx.stroke();
+        cx.fillStyle = c; cx.textBaseline = sell ? 'top' : 'bottom'; cx.fillText(`${sell ? 'SELL' : 'BUY'} from ${fp(pl.in)}`, L + 6, y1 + (sell ? 3 : -3));
+        cx.fillStyle = col.dn; cx.textBaseline = sell ? 'bottom' : 'top';
+        cx.fillText(`stop ${fp(pl.sl)} · ${fp(Math.abs(pl.sl - pl.in))} points${!rkDrag && rkSum ? ' · ' + rkSum : ''}`, L + 6, y2 + (sell ? -3 : 3));
+        cx.restore();
+    }
+    // the drag: caught before the chart's own pointer handling, only while Risk waits for it
+    el('chart-wrap').addEventListener('pointerdown', (e) => {
+        if (!rkArm || !G || e.target !== cv || e.button > 0) return;
+        const q = pos(e); if (q.x < G.L || q.x > G.R || q.y < G.T || q.y > G.B) return;
+        e.stopPropagation(); e.preventDefault();
+        const v = +snapAt(q.x, q.y, e.pointerType === 'mouse' ? 8 : 16).price.toFixed(MK.get(sym).dp);
+        rkDrag = { id: e.pointerId, in: v, sl: v, y0: q.y };
+        try { cv.setPointerCapture(e.pointerId); } catch { /* no capture here */ }
+        dirty = true;
+    }, true);
+    el('chart-wrap').addEventListener('pointermove', (e) => {
+        if (!rkDrag) { if (rkArm && e.pointerType === 'mouse' && e.target === cv) cv.style.cursor = 'crosshair'; return; }
+        e.stopPropagation(); e.preventDefault();
+        const q = pos(e); rkDrag.sl = +snapAt(q.x, Math.max(G.T, Math.min(G.B, q.y)), e.pointerType === 'mouse' ? 8 : 16).price.toFixed(MK.get(sym).dp); rkDrag.y1 = q.y; dirty = true;
+    }, true);
+    const rkDrop = (e) => {
+        if (!rkDrag) return;
+        e.stopPropagation();
+        try { cv.releasePointerCapture(rkDrag.id); } catch { /* gone */ }
+        const k = rkDrag; rkDrag = null; cv.style.cursor = '';
+        if (k.y1 == null || Math.abs(k.y1 - k.y0) < 6 || k.sl === k.in) { dirty = true; return; }   // a tap, not a drag: still waiting
+        rkPlan[sym] = { in: k.in, sl: k.sl };
+        rkShow();
+    };
+    el('chart-wrap').addEventListener('pointerup', rkDrop, true);
+    el('chart-wrap').addEventListener('pointercancel', rkDrop, true);
+    el('rk-form').addEventListener('click', (e) => e.stopPropagation());
+    el('rk-form').addEventListener('pointerdown', (e) => e.stopPropagation());
+
+    for (const [id, key] of [['rk-bal', 'bal'], ['rk-dist', 'dist'], ['rk-val', 'val'], ['rk-usd', 'usd'], ['rk-pct', 'pct'], ['rk-lots', 'lots']]) el(id).addEventListener('input', () => rkRender(key));
 
     setView('chart');
     pollBridge(); setInterval(pollBridge, 2000);
